@@ -178,7 +178,7 @@
 | [caniuse-lite](https://www.npmjs.com/package/caniuse-lite/v/1.0.30001815) | 1.0.30001815 | CC-BY-4.0 |
 | [chrome-trace-event](https://www.npmjs.com/package/chrome-trace-event/v/1.0.4) | 1.0.4 | MIT |
 | [commander](https://www.npmjs.com/package/commander/v/2.20.3) | 2.20.3 | MIT |
-| [cross-spawn](https://www.npmjs.com/package/cross-spawn/v/7.0.6) | 7.0.6 | MIT |
+| [cross-spawn](https://www.npmjs.com/package/cross-spawn/v/7.1.2) | 7.1.2 | MIT |
 | [css-loader](https://www.npmjs.com/package/css-loader/v/7.1.4) | 7.1.4 | MIT |
 | [semver](https://www.npmjs.com/package/semver/v/7.8.5) | 7.8.5 | ISC |
 | [cssesc](https://www.npmjs.com/package/cssesc/v/3.0.0) | 3.0.0 | MIT |
@@ -267,7 +267,7 @@
 | [style-loader](https://www.npmjs.com/package/style-loader/v/4.0.0) | 4.0.0 | MIT |
 | [supports-color](https://www.npmjs.com/package/supports-color/v/8.1.1) | 8.1.1 | MIT |
 | [tapable](https://www.npmjs.com/package/tapable/v/2.3.3) | 2.3.3 | MIT |
-| [terser](https://www.npmjs.com/package/terser/v/5.51.2) | 5.51.2 | BSD-2-Clause |
+| [terser](https://www.npmjs.com/package/terser/v/5.51.4) | 5.51.4 | BSD-2-Clause |
 | [terser-webpack-plugin](https://www.npmjs.com/package/terser-webpack-plugin/v/5.6.1) | 5.6.1 | MIT |
 | [tiny-invariant](https://www.npmjs.com/package/tiny-invariant/v/1.3.3) | 1.3.3 | MIT |
 | [to-fast-properties](https://www.npmjs.com/package/to-fast-properties/v/2.0.0) | 2.0.0 | MIT |
@@ -283,7 +283,7 @@
 | [webpack-sources](https://www.npmjs.com/package/webpack-sources/v/3.6.0) | 3.6.0 | MIT |
 | [whatwg-url](https://www.npmjs.com/package/whatwg-url/v/7.1.0) | 7.1.0 | MIT |
 | [which](https://www.npmjs.com/package/which/v/2.0.2) | 2.0.2 | ISC |
-| [ws](https://www.npmjs.com/package/ws/v/8.21.0) | 8.21.0 | MIT |
+| [ws](https://www.npmjs.com/package/ws/v/8.23.0) | 8.23.0 | MIT |
 | [yallist](https://www.npmjs.com/package/yallist/v/4.0.0) | 4.0.0 | ISC |
 | [zod](https://www.npmjs.com/package/zod/v/4.6.6) | 4.6.6 | MIT |
 
