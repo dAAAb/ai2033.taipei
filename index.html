@@ -33,6 +33,7 @@
     <a class="brand" href="#hero" aria-label="回到頂端"><span class="dot"></span>臺北 2033</a>
     <nav class="nav" aria-label="主選單">
       <a href="#board">排行榜</a>
+      <a href="#video">記者會</a>
       <a href="#why">為什麼</a>
       <a href="#plan">300公頃</a>
       <a href="#compare">前後對比</a>
@@ -64,10 +65,10 @@
       <div class="cta">
         <a class="btn gold xl" href="3d/">開車探索 3D 臺北 <span aria-hidden="true">→</span></a>
         <a class="btn xl" href="3d/?race">外送挑戰賽</a>
-        <a class="btn xl" href="3d/?sprint">跑道穿環</a>
+        <a class="btn xl" href="3d/?sprint=select">跑道穿環</a>
       </div>
       <div class="hero-links">
-        <a href="rank/">外送王排行榜</a>
+        <a href="rank/">遊戲排行榜</a>
         <a href="#video">記者會影片</a>
         <a href="transcript/">文字整理</a>
       </div>
@@ -99,6 +100,10 @@
       <ul class="hb-legs" id="hbLegs"></ul>
       <p class="hb-src" id="hbSrc"></p>
     </div>
+    <div class="runway-entry">
+      <div><p class="kicker">跑道穿環</p><h3>挑戰 12 連擊，或噴氣起跳穿越空中光環</h3></div>
+      <div><a class="btn gold" href="3d/?sprint=hard">挑戰困難模式 ↗</a><a class="btn" href="rank/?sprint">穿環排行榜</a></div>
+    </div>
   </div>
 </section>
 <script type="module">
@@ -124,16 +129,18 @@
 <!-- VIDEO -->
 <section class="sec dark" id="video">
   <div class="wrap">
+    <div class="video-copy"><p class="kicker">2026.10.08　臺北市政府記者會</p>
     <h2 class="h2">記者會完整版影片</h2>
-    <p class="sub">「AI黃金世紀，就從臺北開始｜20261008 發布會完整版」（蔣萬安 YouTube 頻道）</p>
+    <p class="sub">AI 黃金世紀，就從臺北開始<br>蔣萬安 YouTube 頻道</p>
+    <div class="video-links"><a class="btn gold" href="transcript/">閱讀文字整理 →</a><a href="https://youtu.be/ircGbXWHRbQ" target="_blank" rel="noopener">在 YouTube 開啟 ↗</a></div></div>
     <div class="video">
       <iframe id="yt" title="AI黃金世紀，就從臺北開始 20261008 發布會完整版" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen data-src="https://www.youtube-nocookie.com/embed/ircGbXWHRbQ?rel=0"></iframe>
       <button class="video-cover" id="ytCover" aria-label="播放記者會影片">
-        <img src="assets/photos/chiang-council.jpg" alt="">
-        <span class="play">▶</span><span class="vlabel">點我播放記者會</span>
+        <img src="assets/photos/chiang-council.jpg" alt="" width="1280" height="855" loading="lazy">
+        <span class="play">▶</span><span class="vlabel">播放記者會</span>
       </button>
     </div>
-    <p class="center"><a class="btn" href="https://youtu.be/ircGbXWHRbQ" target="_blank" rel="noopener">在 YouTube 開啟 ↗</a> <a class="btn" href="transcript/index.html">📜 看文字整理</a></p>
+
   </div>
 </section>
 
@@ -154,7 +161,7 @@
         <blockquote class="quote">「沒有腹地，『亞太AI首都』就只是空談。」<cite>— 臺北市長 蔣萬安</cite></blockquote>
       </div>
       <figure class="photo-card">
-        <img src="assets/photos/chiang-speech.jpg" alt="蔣萬安於市政場合致詞" loading="lazy">
+        <img src="assets/photos/chiang-speech.jpg" width="1280" height="853" alt="蔣萬安於市政場合致詞" loading="lazy">
         <figcaption>「歷史告訴我們，必須在機會到來的時候，當機立斷、做出關鍵決定。」</figcaption>
       </figure>
     </div>
@@ -301,9 +308,9 @@
     <p class="kicker">大台北 = 亞洲新矽谷</p>
     <h2 class="h2">蔣萬安 ＋ 李四川 ＝ <span class="gold">大台北新矽谷</span></h2>
     <div class="duo">
-      <figure class="person"><img src="assets/photos/chiang-stage.jpg" alt="臺北市長蔣萬安" loading="lazy"><figcaption><b>蔣萬安</b>臺北市長<br>臺北AI園區 300 公頃</figcaption></figure>
+      <figure class="person"><img src="assets/photos/chiang-portrait.jpg" width="1280" height="1600" alt="臺北市長蔣萬安" loading="lazy"><figcaption><b>蔣萬安</b>臺北市長<br>臺北AI園區 300 公頃</figcaption></figure>
       <div class="plus" aria-hidden="true">＋</div>
-      <figure class="person"><img src="assets/photos/lee-shih-chuan.jpg" alt="李四川" loading="lazy" style="object-position:50% 15%"><figcaption><b>李四川</b>國民黨新北市長參選人<br>新北 AI 科技廊帶</figcaption></figure>
+      <figure class="person"><img src="assets/photos/lee-shih-chuan.jpg" alt="李四川" loading="lazy"><figcaption><b>李四川</b>國民黨新北市長參選人<br>新北 AI 科技廊帶</figcaption></figure>
       <div class="plus eqs" aria-hidden="true">＝</div>
       <div class="valley-card"><b>大台北<br>新矽谷</b><span>雙北 AI 科技廊帶</span></div>
     </div>
@@ -343,10 +350,13 @@
 </section>
 
 <!-- QUOTE BAND -->
-<section class="quote-band" style="background-image:linear-gradient(90deg,rgba(8,14,30,.92),rgba(8,14,30,.55)),url('assets/photos/chiang-podium.jpg');background-position:70% 22%">
+<section class="quote-band">
   <div class="wrap">
-    <blockquote>「我的第一個任期，成功爭取輝達進駐；<br>我的第二個任期，要抓住 AI 這樣的歷史性機遇，<br>為臺灣開創新的『<span class="gold">AI黃金世紀</span>』。」</blockquote>
-    <p class="who">— 臺北市長 蔣萬安</p>
+    <div>
+      <blockquote>「我的第一個任期，成功爭取輝達進駐；我的第二個任期，要抓住 AI 這樣的歷史性機遇，為臺灣開創新的『<span class="gold">AI黃金世紀</span>』。」</blockquote>
+      <p class="who">臺北市長　蔣萬安</p>
+    </div>
+    <img loading="lazy" src="assets/photos/chiang-podium.jpg" width="1600" height="1067" alt="蔣萬安在講台上致詞">
   </div>
 </section>
 

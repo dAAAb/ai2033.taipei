@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newSprint, gates, advance, radius } from '../../3d/js/sprint.js';
+import { newSprint, gates, advance, radius, tick, height, flightTicks } from '../../3d/js/sprint.js';
 import { resolutionController } from '../../3d/js/settings.js';
 import city from '../../3d/data/city.json' with { type: 'json' };
 
@@ -58,4 +58,25 @@ test('adaptive scale ignores a short stall, stays bounded and recovers', () => {
   assert.equal(frames(900, 1/60), 1);
   frames(200, .1);
   assert.equal(adapt(0, true), 1);
+});
+
+test('hard mode requires altitude at the blue gates and permits one roll per jump', () => {
+  const r = newSprint(true);
+  r.countdown = 0;
+  r.next = 1;
+  r.offset = gates[1].offset;
+  r.distance = gates[1].at - .1;
+  assert.equal(advance(r,1/60,80,0,0).hit,false);
+  r.next = 1;
+  r.distance = gates[1].at - .1;
+  r.air = flightTicks / 2;
+  assert.equal(height(r.air),10000);
+  assert.deepEqual(advance(r,1/60,80,0,0),{hit:true,perfect:true,points:350});
+  r.air = 0;
+  for (let i=1;i<flightTicks;i++) tick(r,-1,false,true);
+  assert.equal(r.air,0);
+  assert.equal(r.trace.filter(input=>input & 512).length,1);
+  tick(r,1,false,true);
+  assert.equal(r.trace.filter(input=>input & 512).length,2);
+  assert.equal(r.spin,1);
 });

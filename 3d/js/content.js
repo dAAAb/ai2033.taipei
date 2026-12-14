@@ -1,7 +1,7 @@
 // Copy for cards, missions and labels. Facts follow the Taipei City Government press release of 2026-10-08
 // ("輝達來了！蔣萬安發表「AI黃金世紀」新願景 拋松機遷移打造百公頃臺北AI園區").
 export const PHOTO = {
-  portrait: '../assets/photos/chiang-portrait-crop.jpg',
+  portrait: '../assets/photos/chiang-portrait.jpg',
   speech: '../assets/photos/chiang-speech.jpg',
   podium: '../assets/photos/chiang-council.jpg',
   stage: '../assets/photos/chiang-stage.jpg',
@@ -10,7 +10,7 @@ export const PHOTO = {
 };
 // author and licence shown with each photo (assets/photos/credits.json; the CC BY-SA licence asks for a link)
 export const PHOTO_CREDIT = {
-  portrait: '照片：<a href="https://commons.wikimedia.org/wiki/File:%E8%94%A3%E8%90%AC%E5%AE%89%E5%B8%82%E9%95%B7_(cropped).jpg" target="_blank" rel="noopener">臺北市政府</a>，姓名標示，Wikimedia Commons（已裁切）',
+  portrait: '照片：<a href="https://commons.wikimedia.org/wiki/File:%E8%94%A3%E8%90%AC%E5%AE%89%E5%B8%82%E9%95%B7.jpg" target="_blank" rel="noopener">臺北市政府</a>，姓名標示，Wikimedia Commons',
   speech: '照片：<a href="https://commons.wikimedia.org/wiki/File:%E8%94%A3%E8%90%AC%E5%AE%89%E5%B8%82%E5%BA%9C%E5%9C%98%E9%9A%8A%E6%AD%A3%E5%BC%8F%E6%8E%A5%E6%A3%92%E4%B8%8A%E4%BB%BB_01.jpg" target="_blank" rel="noopener">臺北市政府</a>，姓名標示，Wikimedia Commons（已裁切）',
   podium: '照片：<a href="https://commons.wikimedia.org/wiki/File:Chiang_Wan-an_20231108.jpg" target="_blank" rel="noopener">臺北市政府</a>，姓名標示，Wikimedia Commons（已裁切）',
   stage: '照片：<a href="https://commons.wikimedia.org/wiki/File:Chiang_Wan-an_talking_on_the_main_stage_20221217a.jpg" target="_blank" rel="noopener">Solomon203</a>，<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-SA 4.0</a>，Wikimedia Commons（已裁切）',

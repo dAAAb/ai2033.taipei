@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const U = {                       // shared animated uniforms
   uT: { value: 0 },                      // 0 = 2026, 1 = 2033
   uNight: { value: 0 },
+  uReal: { value: 0 },
   uTime: { value: 0 },
 };
 
@@ -102,10 +103,10 @@ const WINDOW_GLSL = /* glsl */`
 // Patch a Lambert/Standard material: windows on walls, night emissive, 2026->2033 grow/sink per building.
 export function patchBuildingMaterial(mat, { instanced = false, glass = false } = {}) {
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uT = U.uT; sh.uniforms.uNight = U.uNight; sh.uniforms.uTime = U.uTime;
+    sh.uniforms.uT = U.uT; sh.uniforms.uNight = U.uNight; sh.uniforms.uReal = U.uReal; sh.uniforms.uTime = U.uTime;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-        uniform float uT; varying vec2 vWin; varying float vRoof; varying float vSeed; varying float vDistB;
+        uniform float uT; varying vec2 vWin; varying float vRoof; varying float vSeed; varying float vDistB; varying vec3 vToEye;
         ${instanced ? 'attribute vec3 aI;' : 'attribute float aWin; attribute vec4 aB;'}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         ${instanced ? `
@@ -122,23 +123,50 @@ export function patchBuildingMaterial(mat, { instanced = false, glass = false } 
           vRoof = step(0.5, normal.y);
           vSeed = aB.z / 255.0;
         `}`);
-    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvDistB = -mvPosition.z;');
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvDistB = -mvPosition.z; vToEye = -mvPosition.xyz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uNight; uniform float uTime; varying vec2 vWin; varying float vRoof; varying float vSeed; varying float vDistB; ${WINDOW_GLSL}`)
+        uniform float uReal; uniform float uNight; uniform float uTime; varying vec2 vWin; varying float vRoof; varying float vSeed; varying float vDistB; varying vec3 vToEye; ${WINDOW_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float winMask = 0.0; float winRnd = 0.0;
+        vec3 reflected = vec3(0.);
+        if (uReal > .5) {
+          float concrete = dot(diffuseColor.rgb,vec3(.22,.66,.12));
+          diffuseColor.rgb = mix(vec3(concrete),diffuseColor.rgb,.74)*.91;
+          diffuseColor.rgb *= 1.0 - vRoof*(.16+vSeed*.14);
+        }
         if (vRoof < 0.5) {
           vec2 cell = vec2(vWin.x / ${glass ? '2.4' : '3.4'}, (vWin.y - 0.6) / 3.3);
           vec2 f = fract(cell); vec2 id = floor(cell);
           winMask = step(${glass ? '0.06' : '0.2'}, f.x) * step(f.x, ${glass ? '0.94' : '0.8'}) * step(0.22, f.y) * step(f.y, 0.86) * step(0.0, cell.y);
           winRnd = whash(id + vec2(floor(vSeed * 255.0 + 0.5), 11.0));
-          float detail = 1.0 - smoothstep(450.0, 1600.0, vDistB);
+          vec2 pixel = max(fwidth(cell),vec2(.001));
+          float detail = 1.0 - smoothstep(.27,.93,max(pixel.x,pixel.y));
           float reflection = smoothstep(0.0, 32.0, vWin.y) * .7 + .3 * f.y;
           vec3 pane = mix(vec3(.046,.083,.15),vec3(.32,.55,.75),reflection);
           pane += vec3(.15,.09,.04) * step(.7, winRnd);
           float sill = step(.12, f.y) * step(f.y,.20);
-          diffuseColor.rgb *= 1.0 - detail * sill * .19;
+          if (uReal > .5) {
+            // Floor slabs, mullions, recessed jambs and individual blinds. Distance
+            // filtering keeps window grids from crawling during camera moves.
+            vec2 uv = abs(f-.5);
+            vec2 extent = mix(vec2(.35,.31),vec2(.47,.42),smoothstep(.45,.7,vSeed));
+            vec2 frame = 1.-smoothstep(extent-pixel*.55,extent+pixel*.55,uv);
+            float mullion = smoothstep(.012,.02+pixel.x,uv.x);
+            winMask = frame.x*frame.y*mix(.22,1.,mullion)*step(0.,cell.y);
+            vec3 eye = normalize(vToEye);
+            float fresnel = pow(1.-clamp(abs(dot(normalize(vNormal),eye)),0.,1.),3.);
+            float up = smoothstep(-.12,.36,-eye.y);
+            float blind = step(.65,winRnd)*smoothstep(1.3-winRnd,1.34-winRnd,f.y);
+            pane = mix(vec3(.033,.06,.076),vec3(.2,.33,.43),up);
+            pane = mix(pane,vec3(.31,.29,.26),.65*blind);
+            pane *= .65+.4*winRnd;
+            reflected = (1.-uNight)*mix(vec3(.04,.074,.093),vec3(.32,.43,.56),up)*(.16+fresnel);
+            sill = 1.-smoothstep(.045,.085+pixel.y,abs(f.y-.12));
+            float seams = 1.-smoothstep(.01,.03+pixel.x,abs(f.x-.5));
+            diffuseColor.rgb *= 1.-detail*(.31*sill+.12*seams);
+            diffuseColor.rgb = mix(diffuseColor.rgb,pane,.36*(1.-detail));
+          } else diffuseColor.rgb *= 1.0 - detail * sill * .19;
           diffuseColor.rgb = mix(diffuseColor.rgb, pane, winMask * detail * .93);
           diffuseColor.rgb *= mix(.52,1.0,smoothstep(0.0,6.0,vWin.y));
           winMask *= detail;
@@ -146,6 +174,7 @@ export function patchBuildingMaterial(mat, { instanced = false, glass = false } 
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float lit = winMask * .78 * step(${glass ? '0.35' : '0.5'}, winRnd) * uNight;
         vec3 wc = mix(vec3(1.0, 0.78, 0.45), vec3(0.7, 0.85, 1.0), step(0.82, winRnd));
+        totalEmissiveRadiance += reflected * winMask;
         totalEmissiveRadiance += lit * wc * ${glass ? '1.1' : '0.95'};
         totalEmissiveRadiance += (1.0 - vRoof) * uNight * diffuseColor.rgb * 0.05;`);
   };
@@ -170,40 +199,56 @@ export function buildingDepthMaterial() {
 
 export function patchRoadMaterial(mat, runway = false) {
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uNight = U.uNight;
+    sh.uniforms.uNight = U.uNight; sh.uniforms.uReal = U.uReal;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aRoad; varying vec3 vRoad; varying float vDist;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad;')
+      .replace('#include <common>', '#include <common>\nattribute vec3 aRoad; varying vec3 vPave; varying vec3 vRoad; varying float vDist;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vPave = position;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvDist = -mvPosition.z;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uNight; varying vec3 vRoad; varying float vDist;')
+      .replace('#include <common>', '#include <common>\nuniform float uReal; uniform float uNight; varying vec3 vPave; varying vec3 vRoad; varying float vDist;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         float w = vRoad.z; float a = vRoad.y; float s = vRoad.x;
         float near = 1.0 - smoothstep(${runway ? '600.0' : '160.0'}, ${runway ? '1800.0' : '420.0'}, vDist);
         // Fine aggregate and broad tyre wear, anchored to the road even while turning.
         vec2 grit = floor(vec2(a*w,s)*16.0);
         float grain = fract(52.982 * fract(dot(grit,vec2(.06711,.00584))));
+        float px = max(.001,fwidth(a)*w);
         float tracks = sin(a*w*1.84);
-        diffuseColor.rgb *= 1.36 + (grain-.5)*.47*(1.0-smoothstep(8.,52.,vDist)) + tracks*tracks*.16;
-        float edge = (step(a, 0.6 / w) + step(1.0 - 0.6 / w, a)) * step(9.0, w);
-        float lanes = floor(w / 3.4);
-        float lane = abs(fract(a * lanes) - 0.5);
-        float dash = step(0.5, fract(s / 9.0)) * step(lane, 0.12 / w * lanes) * step(9.0, w) * step(0.12, a) * step(a, 0.88);
+        float wear = mix(tracks*tracks,.5,smoothstep(.2,1.3,px));
+        diffuseColor.rgb *= 1.36 + (grain-.5)*.47*(1.0-smoothstep(8.,52.,vDist)) + wear*.16;
+        float edge = (1.-smoothstep(.6-px*.5,.6+px*.5,min(a,1.-a)*w))*step(9.,w);
+        float lanes = max(1.,floor(w / 3.4));
+        float lane = abs(fract(a * lanes) - 0.5)*w/lanes;
+        float dash = (1.-smoothstep(.12-px*.5,.12+px*.5,lane))*min(1.,.24/px)
+          * step(.5,fract(s/9.))*step(9.,w)*step(.12,a)*step(a,.88);
+        if (uReal > .5) {
+          // Grazing-angle sheen breaks up over patches of worn asphalt.
+          vec3 eye = normalize(cameraPosition-vPave);
+          float grazing = pow(1.-clamp(eye.y,0.,1.),5.);
+          float dampness = .5+.26*sin(s*.36+sin(a*w*2.))+.24*sin(a*w*6.+s*.23);
+          float wet = grazing * (.2+.8*dampness) * (1.-smoothstep(90.,400.,vDist));
+          diffuseColor.rgb *= .82 + .24*wear;
+          diffuseColor.rgb += vec3(.078,.11,.15)*wet;
+        }
         ${runway ? `
           float guides = 1.0 - smoothstep(.0,.012,abs(abs(a-.5)-.4));
           float strip = 1.0 - smoothstep(.0,.03,abs(abs(a-.5)-.4));
           diffuseColor.rgb += vec3(.01,.04,.12) * uNight;
-          float centre = step(abs(a - 0.5), 0.012) * step(0.45, fract(s / 60.0));
+          float centre = (1.-smoothstep(.012-px*.5/w,.012+px*.5/w,abs(a-.5))) * step(0.45, fract(s / 60.0));
           float thr = (step(s, 60.0) + step(vRoad.x, 0.0)) * step(0.5, fract(a * 12.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95), clamp(centre + edge, 0.0, 1.0) * near);
         ` : `
-          float yellow = step(abs(a - 0.5), 0.35 / w) * step(14.0, w);
+          float yellow = (1.-smoothstep(.35-px*.5,.35+px*.5,abs(a-.5)*w))*min(1.,.7/px) * step(14.0, w);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92), clamp(edge * 0.8 + dash * 0.9, 0.0, 1.0) * near);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.75, 0.2), yellow * near);
         `}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${runway ? `totalEmissiveRadiance += uNight*vec3(.02,.63,1.4)*(guides+strip*.24)*near;` : ''}
-        float pool = .5 + .5*cos(s*.21);
+        float pool = .5 + .5*cos(s*.21)*(1.-smoothstep(3.,13.,fwidth(s)));
+        if (uReal > .5) {
+          float streak = exp(-.95*abs(min(a,1.-a)*w-1.9))*(1.-smoothstep(40.,230.,vDist));
+          totalEmissiveRadiance += uNight * vec3(.44,.23,.08)*streak*pool;
+        }
         totalEmissiveRadiance += uNight * mix(vec3(.018,.033,.066),vec3(.14,.083,.035), pool*pool) * step(9.0,w);`);
   };
   mat.customProgramCacheKey = () => 'road' + (runway ? 'R' : '');
@@ -213,14 +258,20 @@ export function patchRoadMaterial(mat, runway = false) {
 export function waterMaterial() {
   const m = new THREE.MeshPhongMaterial({ color: 0x2d6e8e, specular: 0xbfe6ff, shininess: 90, transparent: true, opacity: 0.94 });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = U.uTime; sh.uniforms.uNight = U.uNight;
+    sh.uniforms.uTime = U.uTime; sh.uniforms.uNight = U.uNight; sh.uniforms.uReal = U.uReal;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uNight; varying vec3 vWP;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uReal; uniform float uNight; varying vec3 vWP;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (uReal > .5) {
+          float angle = normalize(cameraPosition-vWP).y;
+          diffuseColor.rgb = mix(vec3(.25,.41,.48),vec3(.026,.108,.113),smoothstep(.02,.73,angle));
+        }`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         vec2 q = vWP.xz * 0.045;
         float wv = sin(q.x * 3.1 + uTime * 1.3) * cos(q.y * 2.7 - uTime * 1.1) + sin((q.x + q.y) * 5.3 + uTime * 2.0) * 0.5;
-        normal = normalize(normal + vec3(wv * 0.07, 0.0, cos(q.y * 3.3 + uTime) * 0.07));`)
+        float ripple = (1.-smoothstep(.2,1.,length(fwidth(q)))) * mix(.07,.036,uReal);
+        normal = normalize(normal + vec3(wv, 0.0, cos(q.y * 3.3 + uTime)) * ripple);`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(0.02,0.05,0.09) * (1.0 - uNight);');
   };
   return m;
@@ -427,7 +478,7 @@ export function makeTaxi() {
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.8,6.8),
     new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthWrite:false}));
   shadow.rotation.x=-Math.PI/2; shadow.position.y=.04; g.add(shadow);
-  g.userData = { wheels, headMat, tailMat, signMat };
+  g.userData = { wheels, headMat, tailMat, signMat, shadow };
   return g;
 }
 

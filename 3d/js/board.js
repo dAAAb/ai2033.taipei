@@ -3,7 +3,7 @@
 // if it can't be reached, scores stay on this device.
 export const BOARD = {
   url: 'https://ogvqrfdgflxhfdqwtrxq.supabase.co',
-  key: 'sb_publishable_Fe_h6sRUasUjh3jCuXkgKA_qtCRfwpM',   // publishable (public) key: the database only accepts runs through submit_score()
+  key: 'sb_publishable_Fe_h6sRUasUjh3jCuXkgKA_qtCRfwpM',   // publishable (public) key: the database only accepts runs through validated RPCs
 };
 // share links: per-run pages with their own preview image (og/, deployed on Vercel); empty = link straight to the game
 export const SHARE = 'https://go.ai2033.taipei';
@@ -92,3 +92,41 @@ export function shareLink({ id, initials, ms, leg }) {
   return leg === 0 ? `https://ai2033.taipei/3d/?race&vs=${initials}.${ms}` : 'https://ai2033.taipei/3d/?race';
 }
 export const boardLink = () => (SHARE ? `${SHARE}/b` : 'https://ai2033.taipei/rank/');
+
+// Runway scores have independent boards and use points, then elapsed ticks as a tie-break.
+const sprintKey = hard => 'ai2033.runway.v2.' + (hard ? 'hard' : 'normal');
+const sprintRows = rows => (Array.isArray(rows) ? rows : []).filter(r => /^[A-Z]{3}$/.test(typeof r?.i === 'string' ? r.i : '') &&
+  Number.isInteger(r.points) && Number.isInteger(r.ticks)).slice(0, 20);
+function localSprint(hard) {
+  try { return sprintRows(JSON.parse(localStorage.getItem(sprintKey(hard)))); }
+  catch { return []; }
+}
+export async function sprintBoard(hard) {
+  try {
+    const data = await rpc('runway_top', {p_hard:hard});
+    if (Array.isArray(data)) return {shared:true, rows:sprintRows(data)};
+  } catch { /* local board */ }
+  return {shared:false, rows:localSprint(hard)};
+}
+export async function submitSprint(run, tag) {
+  if (!/^[A-Z]{3}$/.test(tag) || refused(tag) || !run.score) throw new Error('invalid_tag');
+  const item = {i:tag,points:run.score,ticks:run.trace.length};
+  const rows = localSprint(run.hard);
+  rows.push(item);
+  rows.sort((a,b) => b.points-a.points || a.ticks-b.ticks);
+  let saved = false;
+  try { localStorage.setItem(sprintKey(run.hard),JSON.stringify(rows.slice(0,20))); saved = true; } catch {}
+  saveInitials(tag);
+  try {
+    const result = await rpc('runway_submit',{p_hard:run.hard, p_tag:tag, p_inputs:run.trace});
+    if (result?.points !== run.score || !Number.isInteger(result.rank)) throw new Error('score mismatch');
+    return {shared:true,rank:result.rank};
+  } catch (e) {
+    return {shared:false,rank:rows.indexOf(item)+1,saved,reason:e.reason};
+  }
+}
+export function drawSprintList(el, rows, n=10) {
+  el.innerHTML = rows.slice(0,n).map((r,k) =>
+    `<li><span class="rk">${k+1}</span><b>${r.i}</b><span class="t">${r.points} 分 <small>${(r.ticks/60).toFixed(2)} 秒</small></span></li>`
+  ).join('') || '<li class="empty">還沒有人上榜，搶第一！</li>';
+}

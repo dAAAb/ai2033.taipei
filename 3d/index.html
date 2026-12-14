@@ -54,11 +54,12 @@
       </button>
       <button id="btnSprint" disabled>
         <svg viewBox="0 0 24 24"><path d="M3 8a10 10 0 1 1 0 8M1 12h13m-4-4 4 4-4 4"/></svg>
-        <span>跑道穿環 <em>NEW</em><small id="sprintBest">連過 12 道光環，挑戰完美連擊</small></span>
+        <span>跑道穿環 <em>噴氣挑戰</em><small id="sprintBest">一般 / 困難・飛躍空中光環</small></span>
       </button>
     </div>
     <div class="extras">
       <button id="btnTour" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z" fill="currentColor"/></svg>導覽動畫</button>
+      <button id="menuStyle" aria-pressed="false" title="切換經典與擬真渲染"><svg viewBox="0 0 24 24"><path d="M2 8 12 3l10 5-10 5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span>擬真關</span></button>
       <button id="menuRank"><svg viewBox="0 0 24 24"><path d="M6 3h12v5q0 7-6 7T6 8ZM6 5H2q0 6 5 6m11-6h4q0 6-5 6m-5 4v5m-5 1h10"/></svg>排行榜</button>
     </div>
     <div class="load" role="status"><div class="bar"><i id="loadBar"></i></div><span id="loadText">載入 3D 臺北中…</span></div>
@@ -72,6 +73,7 @@
 <dialog id="settings" aria-labelledby="settingsTitle">
   <form method="dialog">
     <h2 id="settingsTitle">遊戲設定</h2>
+    <label>渲染風格<select id="visualStyle"><option value="classic">經典</option><option value="real">擬真</option></select></label>
     <label>畫質<select id="quality">
       <option value="auto">自動調整</option><option value="low">流暢</option><option value="high">高畫質</option>
     </select></label>
@@ -85,10 +87,24 @@
   </form>
 </dialog>
 
+<dialog id="chooseSprint" aria-labelledby="sprintHeading">
+  <form method="dialog"><button class="dismiss" aria-label="關閉">×</button></form>
+  <p class="kicker">松山機場　/　12 道光環</p><h2 id="sprintHeading">跑道穿環</h2>
+  <button class="track-choice" id="normalRun"><strong>一般　地面穿環</strong><span>左右移動穿過黃環，按住加速挑戰連擊</span><small id="normalPB"></small></button>
+  <button class="track-choice" id="hardRun"><strong>困難　噴氣飛躍</strong><span>黃環貼地，藍環在空中。看到提示按空白鍵或點「噴跳」，翻滾穿環多得 150 分</span><small id="hardPB"></small></button>
+  <div class="sprint-links"><a href="../rank/?sprint">一般排行榜 ↗</a><a href="../rank/?sprint=hard">困難排行榜 ↗</a></div>
+</dialog>
+
 <dialog id="sprintResult" aria-labelledby="sprintScore">
   <p class="kicker" id="sprintRank"></p>
   <h2 id="sprintScore"></h2>
   <p id="sprintSummary"></p>
+  <form id="sprintSubmit">
+    <label>三字代號<input id="sprintTag" required maxlength="3" pattern="[A-Za-z]{3}" autocomplete="off" autocapitalize="characters" aria-label="三個英文字母" placeholder="ABC"></label>
+    <button class="btn primary">登錄全台榜</button>
+  </form>
+  <p id="sprintStatus" role="status"></p>
+  <ol id="sprintTop" class="race-board"></ol><a id="sprintAll" class="race-all">完整排行榜 ↗</a>
   <div class="intro-actions"><button class="btn primary" id="retry">再跑一次</button><a class="btn" href="./">回主選單</a></div>
 </dialog>
 
@@ -102,6 +118,7 @@
     <div class="m-timer" id="mTimer" hidden><span id="mTime">0:00.00</span><small id="mLeg"></small></div>
     <div class="m-peek" id="mPeek" hidden></div>
   </div>
+  <div id="flightHint" hidden></div>
   <div id="lane"><span id="laneDistance"></span><div><i id="laneTarget"></i><i id="laneCar"></i></div></div>
   <div id="stats" class="panel">
     <div class="year"><span id="yearNum">2026</span></div>
@@ -134,6 +151,7 @@
   <div id="tbtns">
     <button aria-label="油門或上升" id="tUp" class="tbtn">⬆︎</button>
     <button aria-label="煞車或下降" id="tDown" class="tbtn">⬇︎</button>
+    <button class="tbtn" id="jetJump" hidden>噴跳</button>
     <button aria-label="加速" id="tBoost" class="tbtn">⚡</button>
   </div>
 </div>
@@ -162,7 +180,7 @@
         <tr><th>空拍</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動；<kbd>E</kbd>/<kbd>Q</kbd> 上升/下降；拖曳滑鼠轉視角</td></tr>
         <tr><th>視角</th><td>拖曳滑鼠旋轉、滾輪縮放</td></tr>
         <tr><th>快捷鍵</th><td><kbd>Y</kbd> 年份 <kbd>F</kbd> 開車/空拍 <kbd>N</kbd> 日夜 <kbd>T</kbd> 導覽 <kbd>R</kbd> 回到道路 <kbd>G</kbd> 外送賽</td></tr>
-        <tr><th>穿環</th><td>自動前進，用左右鍵或搖桿橫移。穿環得 100 分，正中再加 100 分，每多一連擊加 20 分，每段加速加 25 分。</td></tr>
+        <tr><th>穿環</th><td>自動前進，用左右鍵或搖桿橫移。穿環得 100 分，正中再加 100 分，每多一連擊加 20 分，每段加速加 25 分。困難模式的雙數環在空中，按空白鍵或「噴跳」翻滾穿環，再得 150 分。</td></tr>
         <tr><th>外送賽</th><td>在 2033 年的園區裡依序送 5 單。每單都有任務榜：進前 10 名時計時暫停，可以馬上登錄，或繼續送、最後連同總榜一起登錄（輸入 3 個英文字母）</td></tr>
         <tr><th>手機</th><td>左下搖桿轉方向（往上推也會前進）；右側 ⬆ 油門、⬇ 煞車／倒車；按住 ⚡ 直接三段加速。空拍時 ⬆⬇ 是升降</td></tr>
       </table>
@@ -195,7 +213,8 @@
 <section id="boardView" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="bvTitle">
   <div class="card leg-card">
     <div class="card-body">
-      <p class="kicker">🏆 2033 外送王排行榜</p>
+      <p class="kicker">臺北 2033・排行榜</p>
+      <div id="bvGames" class="race-tabs"><button>外送王</button><button>穿環・一般</button><button>穿環・困難</button></div>
       <div class="race-tabs" id="bvTabs" role="tablist"></div>
       <h3 class="race-bt" id="bvTitle"></h3>
       <ol class="race-board" id="bvList"></ol>

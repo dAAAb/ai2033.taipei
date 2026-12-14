@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>2033 外送王排行榜｜臺北 2033</title>
-<meta name="description" content="臺北 2033 外送王的全台排行榜：總榜比 5 單全送完的時間，另有 5 張任務榜，即時更新。">
+<title>外送王與穿環排行榜｜臺北 2033</title>
+<meta name="description" content="臺北 2033 全台排行榜。挑戰跑道穿環的一般榜與困難榜，也能查看外送王總榜與各單最快時間。">
 <link rel="canonical" href="https://ai2033.taipei/rank/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ai2033.taipei/rank/">
-<meta property="og:title" content="2033 外送王・全台排行榜">
-<meta property="og:description" content="開小黃在 2033 年的臺北AI園區送 5 單，總榜＋5 張任務榜即時更新。你上榜了嗎？">
+<meta property="og:title" content="臺北 2033 外送王與跑道穿環・全台排行榜">
+<meta property="og:description" content="開小黃送外送、穿越跑道光環，挑戰全台前 20 名。">
 <meta property="og:image" content="https://ai2033.taipei/assets/og-rank.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -23,6 +23,7 @@
   :root { color-scheme: dark; --bg: #0b1730; --panel: #13264f; --panel2: #0f1f42; --line: rgba(169,182,211,.2); --fg: #f5f7fa; --muted: #b3bfd8; --gold: #ffc83d; --gold2: #ffe08a; --cyan: #58d8ff; }
   * { box-sizing: border-box; }
   body { margin: 0; background: radial-gradient(1000px 600px at 80% -10%, rgba(255,200,61,.16), transparent 60%), var(--bg); color: var(--fg); font: 19px/1.6 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; min-height: 100vh; }
+  .wrap > * { min-width:0 }
   .wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; padding-block: max(24px, env(safe-area-inset-top)) 56px; display: grid; gap: 22px; }
   .kicker { margin: 0; color: var(--gold); font-weight: 900; letter-spacing: .14em; font-size: 16px; }
   h1 { margin: 2px 0 0; font-size: clamp(40px, 9vw, 64px); font-weight: 900; line-height: 1.1; text-wrap: balance; }
@@ -55,15 +56,22 @@
   .fine { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.7; }
   .fine a { color: var(--gold2); }
   @media (max-width: 520px) { li { font-size: 19px; grid-template-columns: 2.6em 4.2em 1fr; padding: 9px 12px; } li b { font-size: 20px; } }
+#games{margin-top:20px;flex-wrap:wrap}
+  #games button{border-radius:10px}
+  .tabs[hidden]{display:none}
+  .t small{font-size:14px;display:block;color:var(--muted)}
+  @media(max-width:520px){#games{gap:5px}#games button{font-size:15px;padding:9px}.card{padding:12px}li{grid-template-columns:2em 3em 1fr;gap:6px}}
 </style>
 <script src="../assets/js/ga.js"></script>
 </head>
 <body>
 <main class="wrap">
   <header>
-    <p class="kicker">臺北 2033・外送王</p>
-    <h1>全台<em>排行榜</em></h1>
-    <p class="lede">開小黃在 2033 年的臺北AI園區送 5 單。總榜比全部送完的時間；每一單另有自己的任務榜。</p>
+    <p class="kicker">臺北 2033・遊戲中心</p>
+    <h1>遊戲<em>排行榜</em></h1>
+    <div id="games" class="tabs" aria-label="遊戲模式">
+      <button>外送王</button><button>穿環・一般</button><button>穿環・困難</button>
+    </div>
     <p class="src" id="src"><i></i><span>載入中…</span></p>
   </header>
 
@@ -92,15 +100,43 @@
   const N = 20, NST = RACE.stops.length;
   const fmtTime = (ms) => `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(2).padStart(5, '0')}`;
   const fmt = (ms) => (ms >= 60000 ? fmtTime(ms) : `${(ms / 1000).toFixed(2)} 秒`);
+  const query = new URLSearchParams(location.search);
+  let game = query.has('sprint') ? (query.get('sprint') === 'hard' ? 2 : 1) : 0;
+  const buttons = [...$('games').querySelectorAll('button')];
+  const fine = document.querySelector('.fine'), deliveryFine = fine.innerHTML;
+  const play = document.querySelector('.actions a');
+  let request = 0;
+  function pickGame(n) {
+    game = n;
+    buttons.forEach((b,i) => { b.classList.toggle('on',game===i); b.setAttribute('aria-pressed',game===i); });
+    $('tabs').hidden = !!game;
+    $('copyRow').hidden = true;
+    const url = game === 2 ? '?sprint=hard' : game ? '?sprint' : tab ? '?leg='+tab : '';
+    history.replaceState(null,'', location.pathname + url);
+    play.href = '../3d/' + (game ? url : '?race');
+    play.textContent = game === 2 ? '挑戰噴氣穿環' : game ? '挑戰跑道穿環' : '挑戰外送王';
+    fine.innerHTML = game ? '完成 12 道光環後，可自選三個英文字母登錄。伺服器會重播操作並重算分數。<a href="../privacy/">隱私說明</a>' : deliveryFine;
+    $('src').className = 'src';
+    $('src').querySelector('span').textContent = '載入中…';
+    $('list').innerHTML = '<li class="empty">載入中…</li>';
+    data = null; draw(); load();
+  }
+  buttons.forEach((button,i) => button.onclick = () => pickGame(i));
   const tabs = [{ leg: 0, name: '總榜', title: '總榜・5 單全部送完', sub: '從松機入口出發，依序送完 5 單的總時間。' }]
     .concat(RACE.stops.map((s, k) => ({ leg: k + 1, name: `${s.icon} 第 ${k + 1} 單`, title: `第 ${k + 1} 單任務榜・${s.icon} ${s.item}`, sub: `${s.item} → ${s.to}（${s.note}）` })));
-  let tab = Math.max(0, Math.min(NST, +(new URLSearchParams(location.search).get('leg') || 0))) || 0, data = null;
+  let tab = Math.max(0, Math.min(NST, Math.trunc(Number(query.get('leg'))))) || 0, data = null;
 
   function drawTabs() {
     $('tabs').innerHTML = tabs.map(t => `<button type="button" role="tab" aria-selected="${t.leg === tab}" class="${t.leg === tab ? 'on' : ''}" data-leg="${t.leg}">${t.name}</button>`).join('');
     $('tabs').querySelectorAll('button').forEach(b => b.onclick = () => { tab = +b.dataset.leg; history.replaceState(null, '', tab ? `?leg=${tab}` : location.pathname); drawTabs(); draw(); });
   }
   function draw() {
+    if (game) {
+      $('title').textContent = game === 2 ? '跑道穿環・困難' : '跑道穿環・一般';
+      $('sub').textContent = '分數高者優先，同分比完賽時間。顯示前 20 名。';
+      if (data) board.drawSprintList($('list'), data.rows, 20);
+      return;
+    }
     const t = tabs[tab];
     $('title').textContent = t.title; $('sub').textContent = t.sub;
     if (!data) return;
@@ -110,7 +146,10 @@
       : '<li class="empty">還沒有人上榜，搶第一！</li>';
   }
   async function load() {
-    data = await board.boards(RACE.id, NST, N);
+    const key = ++request;
+    const result = game ? await board.sprintBoard(game === 2) : await board.boards(RACE.id, NST, N);
+    if (key !== request) return;
+    data = result;
     const src = $('src');
     src.className = `src${data.shared ? ' live' : ''}`;
     src.querySelector('span').textContent = data.shared
@@ -118,13 +157,13 @@
       : '暫時連不上全台排行榜，先顯示這台裝置的紀錄';
     draw();
   }
-  drawTabs(); draw(); load();
+  drawTabs(); pickGame(game);
   setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(); });
 
   $('share').onclick = async () => {
-    const url = board.boardLink(), text = '臺北 2033 外送王・全台排行榜：開小黃送 5 單，你上得了榜嗎？🛵';
-    if (navigator.share) { try { await navigator.share({ title: '2033 外送王排行榜', text, url }); return; } catch { /* fall back to copy */ } }
+    const url = game ? location.href : board.boardLink(), text = '臺北 2033 ' + buttons[game].textContent + ' 排行榜';
+    if (navigator.share) { try { await navigator.share({ title: text, text, url }); return; } catch { /* fall back to copy */ } }
     $('copyRow').hidden = false; $('copyText').value = `${text} ${url}`; $('copyText').select();
   };
   $('copyBtn').onclick = () => {

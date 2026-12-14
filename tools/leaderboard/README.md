@@ -1,4 +1,18 @@
-# 2033 外送王：全台排行榜（Supabase）
+# 臺北 2033 全台排行榜（Supabase）
+
+## 跑道穿環
+
+[一般](https://ai2033.taipei/rank/?sprint)與[困難](https://ai2033.taipei/rank/?sprint=hard)各自取前 20 名。先比分數，再比完賽所用的模擬步數，完全相同時依登錄順序排列。
+
+首次安裝穿環榜時，在同一個 Supabase 專案執行一次 [runway.sql](runway.sql)。這份獨立遷移建立 runway schema 與兩個公開 RPC，保留既有外送榜。
+
+- `runway_top(p_hard)` 只傳回代號、分數和步數。
+- `runway_submit(p_hard,p_tag,p_inputs)` 接收難度、代號和每秒 60 步的輸入。每步低 8 位是轉向值加 100，第 9 位代表加速，第 10 位代表起跳。資料庫以毫米整數重播 [sprint.js](../../3d/js/sprint.js) 的規則，自行計算分數和名次。
+- 成績表有 RLS，瀏覽器沒有直接存取權。操作與連線來源各取雜湊用於去重和節流。同一來源每分鐘最多 6 筆，每種難度的同一串操作只收一次。來源雜湊依賴閘道提供的連線標頭。重播可驗證物理與計分規則，無法判斷操作是否由真人完成。
+
+改動穿環物理時，同步更新 SQL，並用 `node --test tools/security/runway.test.mjs` 在隔離的 PGlite 驗證。
+
+## 外送王
 
 外送賽有 6 張榜：**總榜**（5 單全部送完的總時間）和 5 張**任務榜**（每一單各自的時間）。
 

@@ -12,7 +12,8 @@ import {
 } from './city.js';
 import { PHOTO, PHOTO_CREDIT, SIGN, MISSIONS, CHECKPOINTS, FINALE, STATS, TOUR, RACE } from './content.js';
 import { resolutionController, readSetting, saveSetting, chime, unlockAudio } from './settings.js';
-import { newSprint, gates, radius, advance } from './sprint.js';
+import { newSprint, gates, radius, tick, height, flightTicks, difficulty } from './sprint.js';
+import { aerialRoads, atmosphere, canopy, mountainRange, pavers, treeShade } from './landscape.js';
 import * as board from './board.js';
 
 const $ = (id) => document.getElementById(id);
@@ -67,12 +68,7 @@ camera.position.set(0, 600, 1200);
 scene.fog = new THREE.Fog(0xcfd8e3, 1500, 9000);
 
 const sky = new Sky(); sky.scale.setScalar(40000); scene.add(sky);
-// Peach horizon at sunset, cooler zenith. Keep the atmospheric sun and day sky.
-sky.material.fragmentShader = sky.material.fragmentShader.replace('gl_FragColor = vec4( retColor, 1.0 );', `
-  float dusk = 1.0 - smoothstep(.21,.75,vSunDirection.y);
-  vec3 gradient = mix(vec3(2.0,.68,.28),vec3(.055,.22,.54),smoothstep(.0,.48,direction.y));
-  retColor = mix(retColor, gradient + retColor*.22, dusk*.84);
-  gl_FragColor = vec4(retColor, 1.0);`);
+atmosphere(sky, U);
 const sun = new THREE.Vector3();
 const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x6b5a40, 1.1); scene.add(hemi);
 const dir = new THREE.DirectionalLight(0xffe2b0, 2.4); dir.castShadow = QUALITY.shadows;
@@ -138,6 +134,8 @@ const future = new THREE.Group(); world.add(future); future.visible = false;
 let buildings, footprintGrid, roadGrid, waterRings = [], roadLines = [], trafficRoads = [];
 let trees, treeData = [], towers, homes, towerData = [], homeData = [], aiTower, beacons = [];
 let planes = [], taxi, car2026, labelsList = [], checkpointMesh, cpBeam, ferris, t101;
+const hills = new THREE.Group();
+let terrain, updateRoads, pavement, plainMap, tiledMap, lawns;
 let minimapImgs = [null, null];
 const R = {}; // runway frame
 
@@ -153,6 +151,8 @@ async function build() {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000, 100, 100), new THREE.MeshLambertMaterial({ color: 0xe2ddd2, map: gTex }));
   gTex.repeat.set(600, 600);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; world.add(ground);
+  pavement = ground.material; plainMap = gTex;
+  world.add(hills);
   addMountains();
 
   // green
@@ -160,7 +160,7 @@ async function build() {
   const gr = D.green.map(g => flatToPts(g.c, sc));
   const greenGeo = flatPolys(gr, 0.03, (c, k) => c.setHex(greenCols[D.green[k].k] || greenCols[0]).offsetHSL(0, 0, (Math.random() - 0.5) * 0.04));
   const greenMesh = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
-  greenMesh.receiveShadow = true; world.add(greenMesh);
+  lawns = greenMesh.material; greenMesh.receiveShadow = true; world.add(greenMesh);
   // scattered trees on wooded / park land
   const forestTrees = [];
   D.green.forEach((g, k) => {
@@ -194,6 +194,12 @@ async function build() {
   const order = ground_i.slice().sort((a, b) => D.roads.k[b] - D.roads.k[a]);
   const rgeo = ribbons(order.map(i => rl[i]), (k) => 0.08 + (13 - D.roads.k[order[k]]) * 0.004, (k) => RW[D.roads.k[order[k]]], (c, k) => c.setHex(RC[D.roads.k[order[k]]]));
   const roadMesh = new THREE.Mesh(rgeo, roadMat); roadMesh.receiveShadow = true; world.add(roadMesh);
+  // No atlas allocation for players who stay at street level.
+  updateRoads = (alt, night) => {
+    if (alt < 330) return;
+    updateRoads = aerialRoads(world, roadMesh, order, roadLines, RC, D.bounds, LOW ? 1536 : 3072);
+    updateRoads(alt,night);
+  };
   // elevated expressways with pillars
   if (elev_i.length) {
     const eg = ribbons(elev_i.map(i => rl[i]), 11, (k) => RW[D.roads.k[elev_i[k]]], (c) => c.setHex(0x3a3d42));
@@ -242,13 +248,18 @@ async function build() {
   minimapImgs[0] = drawMinimap(D, 0);
   await frame();
   minimapImgs[1] = drawMinimap(D, 1);
+  applyStyle();
   S.ready = true;
   document.querySelector('.load').style.visibility = 'hidden';
   $('btnSprint').disabled = false;
   if (!$('boardView').hidden) $('bvRace').hidden = false;
   $('btnStart').disabled = false; $('btnTour').disabled = false; $('btnRace').disabled = false;
   if (/[?&]race\b/.test(location.search)) startRace();
-  else if (new URLSearchParams(location.search).has('sprint')) startSprint();   // shared challenge links drop straight into the race
+  else {
+    const mode = new URLSearchParams(location.search).get('sprint');
+    if (mode === 'select') chooseSprint();
+    else if (mode !== null) startSprint(mode === 'hard');
+  }
 }
 
 function makeGroundTexture() {
@@ -266,7 +277,7 @@ function addMountains() {
     const g = new THREE.ConeGeometry(r, h, seg, 3); const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) { if (p.getY(i) > -h / 2 + 1 && p.getY(i) < h / 2 - 1) { p.setX(i, p.getX(i) * (0.8 + Math.random() * 0.4)); p.setZ(i, p.getZ(i) * (0.8 + Math.random() * 0.4)); p.setY(i, p.getY(i) + (Math.random() - 0.5) * h * 0.12); } }
     g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, mat); mesh.position.set(x, h / 2 - 2, z); world.add(mesh);
+    const mesh = new THREE.Mesh(g, mat); mesh.position.set(x, h / 2 - 2, z); hills.add(mesh);
   };
   for (let i = 0; i < 14; i++) add(-6000 + i * 1100 + Math.random() * 500, -10500 - Math.random() * 3000, 2600 + Math.random() * 1400, 900 + Math.random() * 500, far);
   add(-2000, -12500, 4200, 1100, far, 12);   // 七星山 / 大屯山 silhouette
@@ -679,7 +690,9 @@ function updateStreetTrees() {
   camera.getWorldDirection(_fw);
   const h = Math.hypot(_fw.x, _fw.z), lead = h > 0.05 ? STREET.radius * 0.45 / h : 0;
   const cx = camera.position.x + _fw.x * lead, cz = camera.position.z + _fw.z * lead;
-  if (Math.hypot(cx - street.cx, cz - street.cz) < 60) return;
+  const detail = U.uReal.value && camera.position.y < 200;
+  if (street.detail === detail && Math.hypot(cx - street.cx, cz - street.cz) < 60) return;
+  street.detail = detail;
   street.cx = cx; street.cz = cz;
   const C = STREET.cell, Rr = STREET.radius, cells = [];
   for (let gx = Math.floor((cx - Rr) / C); gx <= Math.floor((cx + Rr) / C); gx++) {
@@ -690,7 +703,7 @@ function updateStreetTrees() {
     }
   }
   cells.sort((a, b) => a[0] - b[0]);   // nearest first, so the cap only ever drops the far edge
-  let n = 0, lights = 0;
+  let n = 0, lights = 0, leaves = 0, simple = 0;
   for (const [, list] of cells) {
     for (const t of list) {
       if (n >= STREET.cap) break;
@@ -699,13 +712,25 @@ function updateStreetTrees() {
         street.post.setMatrixAt(lights,_m); street.lamp.setMatrixAt(lights++,_m);
       }
       _m.compose(_p.set(t[0], 0.05, t[1]), _q.setFromAxisAngle(_s.set(0, 1, 0), t[3]), _s.set(t[2], t[2], t[2]));
-      street.trunk.setMatrixAt(n, _m); street.crown.setMatrixAt(n, _m); street.crown.setColorAt(n, street.cols[t[4]]);
+      street.trunk.setMatrixAt(n, _m);
+      const close = detail && leaves < street.leaves.instanceMatrix.count &&
+        (t[0]-camera.position.x)**2 + (t[1]-camera.position.z)**2 < 240**2;
+      const crown = close ? street.leaves : street.crown, idx = close ? leaves++ : simple++;
+      if (close) street.shade.setMatrixAt(idx,_m);
+      crown.setMatrixAt(idx, _m);
+      crown.setColorAt(idx,street.cols[t[4]]);
       n++;
     }
   }
   street.post.count = street.lamp.count = lights;
   street.post.instanceMatrix.needsUpdate = street.lamp.instanceMatrix.needsUpdate = true;
-  street.trunk.count = street.crown.count = n;
+  street.trunk.count = n;
+  street.crown.count = simple;
+  if (street.leaves) {
+    street.shade.count = street.leaves.count = leaves;
+    street.shade.instanceMatrix.needsUpdate = true;
+    street.leaves.instanceMatrix.needsUpdate = street.leaves.instanceColor.needsUpdate = true;
+  }
   street.trunk.instanceMatrix.needsUpdate = street.crown.instanceMatrix.needsUpdate = true;
   if (street.crown.instanceColor) street.crown.instanceColor.needsUpdate = true;
 }
@@ -1027,13 +1052,14 @@ function blocked(x, z) {
 
 // ---------------- input ----------------
 addEventListener('keydown', (e) => {
-  if ($('settings').open || $('sprintResult').open || e.target.tagName === 'INPUT') return;
+  if ($('chooseSprint').open || $('settings').open || $('sprintResult').open || e.target.tagName === 'INPUT') return;
   if (!$('help').hidden) { if (['Escape', 'KeyH'].includes(e.code)) $('helpOk').click(); return; }
   if (!$('boardView').hidden) { if (['Escape', 'Enter', 'KeyB'].includes(e.code)) { e.preventDefault(); closeBoardView(); } return; }
   if (!$('raceEnd').hidden) { initialsKey(e); return; }
   if (!$('legUp').hidden) { legUpKey(e); return; }
   if (S.mode === 'intro' || S.paused || S.race?.phase === 'done') return;
   if (e.code === 'Escape') { e.preventDefault(); if (!e.repeat) openSettings(); return; }
+  if (e.code === 'Space' && S.sprint?.hard) { e.preventDefault(); if (!e.repeat) jump(); return; }
   if (e.code === 'Space' && e.target.matches('button:focus-visible')) return;
   S.keys[e.code] = true;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
@@ -1090,6 +1116,54 @@ $('sound').onclick = () => { audioOn.checked = !audioOn.checked; audioOn.onchang
 calm.onchange = () => saveSetting('calm', calm.checked);
 
 let dirty = true;
+const styleSelect = $('visualStyle');
+const styleParam = new URLSearchParams(location.search).get('style');
+styleSelect.value = (styleParam || readSetting('visualStyle', 'classic')) === 'real' ? 'real' : 'classic';
+function applyStyle() {
+  const real = styleSelect.value === 'real';
+  U.uReal.value = Number(real);
+  $('menuStyle').setAttribute('aria-pressed',String(real));
+  $('menuStyle').querySelector('span').textContent = real ? '擬真開' : '擬真關';
+  $('menuStyle').setAttribute('aria-label',real ? '已選擬真，切換到經典風格' : '已選經典，切換到擬真風格');
+  if (!street) return;
+  if (real && !terrain) {
+    terrain = mountainRange();
+    world.add(terrain);
+    tiledMap = pavers();
+    const cap = LOW ? 140 : 420;
+    const m = street.leaves = canopy(cap);
+    street.shade = treeShade(cap);
+    street.shade.frustumCulled = false;
+    street.shade.count = 0;
+    world.add(street.shade);
+    m.setColorAt(0,street.cols[0]);
+    m.castShadow = true;
+    m.frustumCulled = false;
+    m.count = 0;
+    world.add(m);
+  }
+  hills.visible = !real;
+  if (terrain) terrain.visible = real;
+  pavement.map = real ? tiledMap : plainMap;
+  pavement.color.set(real ? 0xccd2d6 : 0xe2ddd2);
+  lawns.color.set(real ? 0x9bb0bf : 0xffffff);
+  street.cx = Infinity;
+  dirty = true;
+}
+applyStyle();
+$('menuStyle').onclick = () => {
+  styleSelect.value = styleSelect.value === 'real' ? 'classic' : 'real';
+  styleSelect.onchange();
+};
+styleSelect.onchange = () => {
+  saveSetting('visualStyle', styleSelect.value);
+  if (styleParam) {
+    const url = new URL(location.href);
+    url.searchParams.delete('style');
+    history.replaceState(null,'',url);
+  }
+  applyStyle();
+};
 function fitRenderer(scale) {
   const low = quality.value === 'low', high = quality.value === 'high';
   const cap = low ? 1 : high ? 2 : QUALITY.pixelRatio;
@@ -1110,6 +1184,7 @@ quality.onchange = () => { saveSetting('quality', quality.value); applyQuality()
 function clearInput() {
   S.keys = {}; S.up = S.down = S.joy.x = S.joy.y = 0;
   S.boost = S.cam.drag = false;
+  if (S.sprint) S.sprint.jump = false;
   $('knob').style.transform = '';
 }
 function openSettings() {
@@ -1787,10 +1862,14 @@ $('shCopy').onclick = () => {
 
 // the boards for people who haven't played yet: on the loading screen, in the countdown and behind 🏆
 let seenBoards = null;
-const BV = { tab: 0, resume: false };
+const BV = { tab:0, resume:false, game:0, request:0 };
+const games = [...$('bvGames').querySelectorAll('button')];
+games.forEach((b,i) => b.onclick = () => { BV.game = i; drawBoardView(); });
 function loadBoards() { return board.boards(RACE.id, NST).then(b => { seenBoards = b; if (!$('boardView').hidden) drawBoardView(); return b; }); }
 function openBoardView() {
   if (!$('boardView').hidden) return;
+  BV.game = 0;
+  $('bvGames').hidden = !!S.race;
   track('leaderboard_open', { racing: !!(S.race && S.race.phase === 'run') });
   BV.resume = !S.paused; S.paused = true; S.keys = {};   // the race clock stops while the boards are open
   if (S.race && S.race.phase === 'run') BV.tab = S.race.stop < NST ? S.race.stop + 1 : 0;
@@ -1799,7 +1878,26 @@ function openBoardView() {
   $('boardView').hidden = false; drawBoardView(); loadBoards();
 }
 function closeBoardView() { $('boardView').hidden = true; if (BV.resume) S.paused = false; BV.resume = false; S.keys = {}; }
-function drawBoardView() {
+async function drawBoardView() {
+  const id = ++BV.request;
+  games.forEach((b,i) => {
+    b.classList.toggle('on',i===BV.game);
+    b.setAttribute('aria-pressed',String(i===BV.game));
+  });
+  $('bvTabs').hidden = !!BV.game;
+  $('bvRace').hidden = !S.ready || !!S.race || (!!BV.game && S.mode !== 'intro');
+  $('bvRace').textContent = BV.game ? '挑戰穿環' : '挑戰外送王';
+  if (BV.game) {
+    const hard = BV.game === 2;
+    $('bvTitle').textContent = '跑道穿環・' + difficulty(hard);
+    $('bvList').textContent = '載入中…';
+    $('bvAll').href = '../rank/?sprint' + (hard ? '=hard' : '');
+    const result = await board.sprintBoard(hard);
+    if (id !== BV.request) return;
+    $('bvTitle').textContent += result.shared ? '・全台' : '・本機';
+    board.drawSprintList($('bvList'),result.rows);
+    return;
+  }
   const b = seenBoards, leg = BV.tab, st = RACE.stops[leg - 1];
   $('bvTabs').innerHTML = [0, ...RACE.stops.map((_, k) => k + 1)].map(l =>
     `<button data-leg="${l}" class="${l === leg ? 'on' : ''}">${l === 0 ? '總榜' : `${RACE.stops[l - 1].icon} ${l}`}</button>`).join('');
@@ -1810,50 +1908,80 @@ function drawBoardView() {
 }
 $('tbRank').onclick = () => openBoardView();
 $('bvOk').onclick = () => closeBoardView();
-$('bvRace').onclick = () => { closeBoardView(); startRace(); };
+$('bvRace').onclick = () => { closeBoardView(); if (BV.game) startSprint(BV.game === 2); else startRace(); };
 $('boardView').addEventListener('click', (e) => { if (e.target === $('boardView')) closeBoardView(); });
 
 // ---------------- runway arcade challenge ----------------
 const hoops = [];
-const sprintRecord = () => Number(readSetting('runway-v1', 0)) || 0;
-if (sprintRecord()) $('sprintBest').textContent = `本機最佳 ${sprintRecord()} 分 · 挑戰 12 連擊`;
-$('btnSprint').onclick = startSprint;
-$('retry').onclick = () => { $('sprintResult').close(); startSprint(); };
+const bestKey = hard => hard ? 'runway-air-v2' : 'runway-v1';
+function chooseSprint() {
+  for (const hard of [false,true]) {
+    const best = readSetting(bestKey(hard),0);
+    $(hard ? 'hardPB' : 'normalPB').textContent = best ? `本機最佳 ${best} 分` : '開始挑戰 →';
+  }
+  $('chooseSprint').showModal();
+}
+$('btnSprint').onclick = chooseSprint;
+$('normalRun').onclick = () => startSprint(false);
+$('hardRun').onclick = () => startSprint(true);
+$('retry').onclick = () => { $('sprintResult').close(); startSprint(S.sprint.hard); };
+function jump() {
+  const r = S.sprint;
+  if (r?.hard && !r.countdown && !r.air && !S.paused && r.next < gates.length) r.jump = true;
+}
+$('jetJump').onpointerdown = e => { e.preventDefault(); jump(); };
 function runwayPoint(at, offset) {
   return [R.a[0] + R.u[0]*at + R.n[0]*offset, R.a[1] + R.u[1]*at + R.n[1]*offset];
 }
-function buildHoops() {
+function buildHoops(hard) {
   const rim = new THREE.TorusGeometry(radius, .32, 8, 64, Math.PI);
   const stripe = new THREE.TorusGeometry(radius + .76, .08, 5, 64, Math.PI);
   const track = new THREE.PlaneGeometry(radius*2,.9).rotateX(-Math.PI/2);
-  const geometry = mergeGeometries([rim, stripe, track]);
-  for (const { at, offset } of gates) {
+  const ground = mergeGeometries([rim, stripe, track]);
+  const ring = mergeGeometries([new THREE.TorusGeometry(radius,.4,8,80),new THREE.TorusGeometry(radius+.75,.12,6,80)]);
+  for (const { at, offset, air } of gates) {
     const [x,z] = runwayPoint(at, offset);
-    const hoop = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ toneMapped:false }));
-    hoop.position.set(x,.24,z);
+    const high = hard && air;
+    const hoop = new THREE.Mesh(high ? ring : ground, new THREE.MeshBasicMaterial({ toneMapped:false }));
+    hoop.position.set(x,high ? 11.1 : .24,z);
     hoop.rotation.y = Math.atan2(...R.u);
     scene.add(hoop); hoops.push(hoop);
   }
+  const shadow = taxi.userData.shadow;
+  scene.add(shadow); shadow.rotation.order = 'YXZ';
+  const plume = new THREE.ConeGeometry(.25,1,10,1,true).rotateZ(Math.PI).translate(0,-.5,0);
+  const jets = new THREE.Group();
+  for (const x of [-.76,.76]) for (const z of [-1.36,1.36]) {
+    const flame = new THREE.Mesh(plume,glow(0x24cfff,.78));
+    const core = new THREE.Mesh(plume,glow(0xffffff,.98));
+    flame.position.set(x,.34,z); core.position.copy(flame);
+    core.scale.set(.55,.72,.55);
+    jets.add(flame,core);
+  }
+  taxi.add(jets); taxi.userData.jets = jets;
 }
 function showGate() {
   const r = S.sprint;
   hoops.forEach((hoop,i) => {
     hoop.visible = i >= r.next && i <= r.next + 3;
-    hoop.material.color.setHex(i === r.next ? 0xffcd20 : 0x47ebff);
+    hoop.material.color.setHex(i === r.next ? (r.hard && gates[i].air ? 0x40ebff : 0xffcd20) : 0x7592b5);
   });
   if (gates[r.next]) $('laneTarget').style.left = (50 + gates[r.next].offset / 62 * 100) + '%';
-  $('mTitle').textContent = `跑道穿環　${r.next} / ${gates.length}`;
+  $('laneTarget').classList.toggle('elevated', !!(r.hard && gates[r.next]?.air));
+  $('mTitle').textContent = `穿環・${difficulty(r.hard)}　${r.next} / ${gates.length}`;
   $('mTime').textContent = `${r.score} 分`;
   $('mLeg').textContent = `${r.combo} 連擊`;
 }
-function startSprint() {
+function startSprint(hard) {
   if (!S.ready || S.race) return;
+  $('chooseSprint').close();
   if (audioOn.checked) unlockAudio();
-  if (!hoops.length) buildHoops();
+  if (!hoops.length) buildHoops(hard);
   planes.forEach(p => p.visible = false);
   clearInput();
-  S.sprint = newSprint();
+  S.sprint = newSprint(hard);
   S.mode = 'drive'; S.paused = false; S.look = null;
+  Object.assign(S.cam,{yaw:0,pitch:.195,dist:10.5,userYawT:0});
   Object.assign(S.bst, { lv:0, t:0, fx:0, shake:0, flash:0, kick:0 });
   const [x,z] = runwayPoint(S.sprint.distance,0);
   Object.assign(S.car,{ x,z,h:Math.atan2(...R.u),v:0,steer:0 });
@@ -1861,46 +1989,119 @@ function startSprint() {
   setTime(1); S.tod = 1;
   $('laneCar').style.left = '50%';
   document.body.classList.add('sprinting');
-  $('intro').hidden = $('toast').hidden = true;
+  document.body.classList.toggle('hard',hard);
+  $('intro').hidden = $('toast').hidden = $('flightHint').hidden = true;
   $('hud').hidden = $('mTimer').hidden = false;
   $('touch').hidden = !isTouch;
-  $('mHint').textContent = isTouch ? '搖桿左右移動，按 ⚡ 加速加分' : 'A / D 左右移動，按 Shift 加速加分';
+  $('jetJump').hidden = !hard;
+  $('mHint').textContent = hard ? (isTouch ? '左右轉向，遇藍環點「噴跳」' : 'A / D 橫移　空白鍵噴跳　Shift 加速')
+    : isTouch ? '搖桿左右移動，按 ⚡ 加速加分' : 'A / D 左右移動，按 Shift 加速加分';
   $('laneDistance').textContent = '195 m';
   $('mProg').replaceChildren(...gates.map(() => document.createElement('i')));
   showGate();
 }
-function updateSprint(dt) {
+function updateSprint(dt, steer, boost) {
   const r = S.sprint, c = S.car;
+  if (r.next === gates.length) return;
   if (r.countdown > 0) {
     r.countdown = Math.max(0, r.countdown - dt);
     const n = Math.ceil(r.countdown);
     if (n !== r.shown) {
       r.shown = n;
-      banner(n || 'GO!', n ? '自動前進，瞄準黃環中心' : '', 950);
+      banner(n || 'GO!', n ? (r.hard ? '黃環貼地，藍環噴跳' : '自動前進，瞄準黃環中心') : '', 950);
       chime(n ? 440 : 880);
     }
     return;
   }
-  const crossing = advance(r, dt, c.v, c.steer, S.bst.lv);
+  r.carry += dt * 60;
+  while (r.carry >= 1 && r.next < gates.length) {
+    r.carry--;
+    if (r.jump) chime(296,592,888);
+    const crossing = tick(r,steer,boost,r.jump);
+    r.jump = false;
+    if (r.boost > S.bst.lv) boostUp(r.boost);
+    S.bst.lv = r.boost;
+    S.bst.t = r.held / 60;
+    if (!crossing) continue;
+    const { hit, perfect, points } = crossing;
+    $('mProg').children[r.next-1].className = hit ? (perfect ? 'on rec' : 'on') : 'miss';
+    showGate();
+    toast(hit ? `${perfect ? '完美' : '通過'} +${points}　×${r.combo}` : '錯過了！連擊歸零', 700);
+    chime(hit ? 510 + r.combo*28 : 155, hit ? perfect ? 1100 : 740 : 115);
+  }
+  c.v = r.speed * .06; c.steer = r.steer / 1000;
   [c.x,c.z] = runwayPoint(r.distance,r.offset);
   $('laneCar').style.left = (50 + r.offset / 62 * 100) + '%';
-  $('laneDistance').textContent = Math.max(0, gates[r.next]?.at - r.distance || 0).toFixed(0) + ' m';
-  if (!crossing) return;
-  const { hit, perfect, points } = crossing;
-  $('mProg').children[r.next-1].className = hit ? (perfect ? 'on rec' : 'on') : 'miss';
-  showGate();
-  toast(hit ? `${perfect ? '完美' : '通過'} +${points}　×${r.combo}` : '錯過了！連擊歸零', 700);
-  chime(hit ? 510 + r.combo*28 : 155, hit ? perfect ? 1100 : 740 : 115);
-  if (r.next !== gates.length) return;
-  const prev = sprintRecord();
-  if (r.score > prev) saveSetting('runway-v1', r.score);
+  const gate = gates[r.next];
+  const distance = gate ? gate.at - r.distance : 0;
+  $('laneDistance').textContent = distance.toFixed(0) + ' m';
+  const eta = distance / Math.max(1,c.v);
+  const hint = $('flightHint'), launch = !r.air && eta <= .82 && eta >= .27;
+  hint.hidden = !r.hard || !gate?.air;
+  hint.classList.toggle('now',launch);
+  $('jetJump').classList.toggle('now',launch && !hint.hidden);
+  if (!hint.hidden) hint.textContent = r.air ? '空中翻滾' : launch ? (isTouch ? '現在噴跳！' : '空白鍵　起跳！') : eta < .27 ? '準備落地' : '藍環　準備噴跳';
+  if (!gate) finishSprint(r);
+}
+
+function flightPose(r,c) {
+  const altitude = height(r.air)/1000;
+  const t = r.air/flightTicks;
+  const roll = (calm.checked ? .15*Math.sin(t*Math.PI) : Math.PI*2*t*t*(3-2*t))*r.spin;
+  // Pivot through the cabin instead of rotating the wheels around the runway.
+  taxi.rotation.z += roll;
+  taxi.position.y += altitude + .92*(1-Math.cos(roll));
+  taxi.position.x += .92*Math.sin(roll)*Math.cos(c.h);
+  taxi.position.z -= .92*Math.sin(roll)*Math.sin(c.h);
+  const { shadow, jets } = taxi.userData;
+  shadow.position.set(c.x,.25,c.z); shadow.rotation.y=c.h;
+  shadow.material.opacity = 1 - altitude*.067;
+  shadow.scale.setScalar(1 + altitude*.045);
+  jets.visible = !!r.air;
+  jets.scale.y = .88 + 1.7*Math.abs(Math.cos(t*Math.PI)) + .14*Math.sin(30*t);
+}
+async function sprintTop(r) {
+  const b = await board.sprintBoard(r.hard);
+  if (r !== S.sprint) return;
+  board.drawSprintList($('sprintTop'),b.rows,3);
+  $('sprintAll').textContent = `${difficulty(r.hard)}・${b.shared ? '全台' : '本機'}排行榜 ↗`;
+}
+function finishSprint(r) {
+  const prev = readSetting(bestKey(r.hard),0);
+  if (r.score > prev) saveSetting(bestKey(r.hard), r.score);
   S.paused = true;
   clearInput();
-  $('sprintRank').textContent = r.score > prev ? '刷新個人紀錄！' : '完賽';
+  $('sprintRank').textContent = `${difficulty(r.hard)}　/　${r.score > prev ? '刷新個人紀錄！' : '完賽'}`;
   $('sprintScore').textContent = `${r.score} 分`;
-  $('sprintSummary').textContent = `通過 ${r.hits} / ${gates.length}　完美 ${r.perfect} 次　最長 ${r.longest} 連擊。本機最佳 ${Math.max(prev,r.score)} 分。`;
+  $('sprintSummary').textContent = `通過 ${r.hits} / 12　完美 ${r.perfect} 次　最長 ${r.longest} 連擊。本機最佳 ${Math.max(prev,r.score)} 分。`;
+  $('sprintSubmit').hidden = !r.score;
+  $('sprintSubmit').querySelector('button').disabled = false;
+  $('sprintStatus').textContent = r.score ? '代號與成績將公開顯示，請勿使用真名。' : '穿過光環得分後即可登錄。';
+  $('sprintTag').value = board.lastInitials();
+  $('sprintTop').replaceChildren();
+  $('sprintAll').textContent = '完整排行榜 ↗';
+  $('sprintAll').href = '../rank/?sprint' + (r.hard ? '=hard' : '');
   $('sprintResult').showModal();
+  $('retry').focus({preventScroll:true});
+  sprintTop(r);
 }
+$('sprintTag').onfocus = e => e.target.select();
+$('sprintSubmit').onsubmit = async e => {
+  e.preventDefault();
+  const r = S.sprint, tag = $('sprintTag').value.toUpperCase();
+  const submit = $('sprintSubmit').querySelector('button');
+  if (submit.disabled) return;
+  if (!/^[A-Z]{3}$/.test(tag) || board.refused(tag)) { $('sprintStatus').textContent = '請換一組三字代號。'; return; }
+  submit.disabled = true;
+  $('sprintStatus').textContent = '正在驗證操作紀錄…';
+  const result = await board.submitSprint(r,tag);
+  if (r !== S.sprint) return;
+  $('sprintSubmit').hidden = true;
+  const reason = {slow_down:'登錄太頻繁',duplicate_run:'這趟已登錄'}[result.reason] || '全台榜未登錄';
+  $('sprintStatus').textContent = result.shared ? `${tag}　全台第 ${result.rank} 名`
+    : `${reason}。${result.saved && result.rank <= 20 ? '已存入本機榜。' : ''}`;
+  sprintTop(r);
+};
 $('sprintResult').oncancel = e => e.preventDefault();
 
 // ---------------- per-frame updates ----------------
@@ -1912,25 +2113,22 @@ function updateCar(dt) {
   thr = THREE.MathUtils.clamp(thr, -1, 1); st = THREE.MathUtils.clamp(st, -1, 1);
   if (S.boost && thr <= 0 && !S.down) thr = 1;
   if (S.race && S.race.phase !== 'run') { thr = st = 0; c.v = 0; }   // countdown / finished: wait at the line
-  if (S.sprint) {
-    thr = S.sprint.countdown > 0 ? 0 : 1;
-    if (!thr) st = 0;
-  }
-  // boost: holding Shift / ⚡ with the throttle on climbs the stages; letting go or braking drops back
-  const B = S.bst, want = (k.ShiftLeft || k.ShiftRight || S.boost) && thr > 0 && (!k.Space || S.sprint);
-  if (want && c.v > 4) {
-    if (B.lv === 0) boostUp(1);
-    else if (B.lv < 3) { B.t += dt; if (B.t >= BOOST.hold[B.lv] && c.v >= BOOST.max[B.lv] * 0.9) boostUp(B.lv + 1); }
-  } else if (B.lv) { B.lv = 0; B.t = 0; }
-  const max = BOOST.max[B.lv];
-  if (thr > 0) { if (c.v < max) c.v = Math.min(max, c.v + thr * BOOST.acc[B.lv] * dt); } else if (thr < 0) c.v += thr * (c.v > 0 ? 78 : 27) * dt;
-  if (k.Space && !S.sprint) c.v *= Math.pow(0.08, dt);
-  c.v *= Math.pow(thr === 0 ? 0.55 : 0.985, dt);
-  if (c.v > max) c.v = Math.max(max, c.v - (c.v - max) * Math.min(1, dt * 1.6) - 6 * dt);   // ease down after a boost instead of snapping
-  c.v = Math.max(c.v, -36);
-  c.steer += (st - c.steer) * Math.min(1, dt * 8);
-  if (S.sprint) updateSprint(dt);
+  const B = S.bst;
+  if (S.sprint) updateSprint(dt, st, k.ShiftLeft || k.ShiftRight || S.boost);
   else {
+    // boost: holding Shift / ⚡ with the throttle on climbs the stages; letting go or braking drops back
+    const want = (k.ShiftLeft || k.ShiftRight || S.boost) && thr > 0 && !k.Space;
+    if (want && c.v > 4) {
+      if (B.lv === 0) boostUp(1);
+      else if (B.lv < 3) { B.t += dt; if (B.t >= BOOST.hold[B.lv] && c.v >= BOOST.max[B.lv] * 0.9) boostUp(B.lv + 1); }
+    } else if (B.lv) { B.lv = 0; B.t = 0; }
+    const max = BOOST.max[B.lv];
+    if (thr > 0) { if (c.v < max) c.v = Math.min(max, c.v + thr * BOOST.acc[B.lv] * dt); } else if (thr < 0) c.v += thr * (c.v > 0 ? 78 : 27) * dt;
+    if (k.Space) c.v *= Math.pow(0.08, dt);
+    c.v *= Math.pow(thr === 0 ? 0.55 : 0.985, dt);
+    if (c.v > max) c.v = Math.max(max, c.v - (c.v - max) * Math.min(1, dt * 1.6) - 6 * dt);   // ease down after a boost instead of snapping
+    c.v = Math.max(c.v, -36);
+    c.steer += (st - c.steer) * Math.min(1, dt * 8);
     c.h += c.steer * dt * 2.6 * THREE.MathUtils.clamp(c.v / 12, -1, 1);
     // move in steps of at most 2.5 m so fast taxis can't skip through a building corner between frames
     const steps = Math.max(1, Math.ceil(Math.abs(c.v) * dt / 2.5)), sdt = dt / steps;
@@ -1949,6 +2147,7 @@ function updateCar(dt) {
   }
   taxi.position.set(c.x, 0.2, c.z); taxi.rotation.y = c.h + (S.sprint ? c.steer * .18 : 0);
   taxi.rotation.z = -c.steer * Math.min(1, Math.abs(c.v) / 90) * 0.05;
+  if (S.sprint) flightPose(S.sprint,c);
   for (const w of taxi.userData.wheels) w.rotation.x += c.v / SPEED_SCALE * dt / 0.36;
   taxi.userData.tailMat.emissiveIntensity = k.Space || thr < 0 ? 4 : 0.65 + S.tod;
   const speed = String(kmh(c.v));
@@ -1959,10 +2158,12 @@ function updateCar(dt) {
   const pitch = Math.max(0.08, S.cam.pitch - B.fx * 0.045), lead = c.v * 0.085;
   const yaw = c.h + Math.PI + S.cam.yaw, dist = S.cam.dist + Math.abs(c.v) * 0.05 * (1 - B.fx * 0.65);
   tmpV.set(c.x + Math.sin(yaw) * dist * Math.cos(pitch) + Math.sin(c.h) * lead, 2 + dist * Math.sin(pitch), c.z + Math.cos(yaw) * dist * Math.cos(pitch) + Math.cos(c.h) * lead);
+  const lift = S.sprint ? height(S.sprint.air)/1000 : 0;
+  tmpV.y += lift*.75;
   camera.position.sub(S.shakeOff);   // take last frame's shake out before smoothing
   camera.position.lerp(tmpV, 1 - Math.pow(0.0005, dt));
   if (!S.look) S.look = new THREE.Vector3(c.x, 2.2, c.z);
-  S.look.lerp(tmpV2.set(c.x, 2.6, c.z), 1 - Math.pow(0.00002, dt));
+  S.look.lerp(tmpV2.set(c.x, 2.6 + lift, c.z), 1 - Math.pow(0.00002, dt));
   camera.lookAt(S.look);
   // shake: a jolt on every stage change or crash, a steady rumble in stages Ⅱ and Ⅲ
   const amp = B.shake * 0.55 + (B.lv >= 2 ? (B.lv - 1) * 0.045 : 0);
@@ -2070,9 +2271,19 @@ function updateEnvironment(dt) {
   renderer.toneMappingExposure = THREE.MathUtils.lerp(0.95, 0.75, n);
   scene.fog.color.setHSL(THREE.MathUtils.lerp(golden ? 0.08 : 0.58, 0.63, n), THREE.MathUtils.lerp(golden ? 0.45 : 0.3, 0.5, n), THREE.MathUtils.lerp(golden ? 0.78 : 0.84, 0.07, n));
   scene.fog.near = THREE.MathUtils.lerp(2600, 900, n); scene.fog.far = THREE.MathUtils.lerp(16000, 8000, n);
+  if (U.uReal.value) {
+    su.turbidity.value = 3.2;
+    su.mieCoefficient.value = .004;
+    dir.color.setHSL(.085, golden ? .68 : .2, golden ? .77 : .94);
+    hemi.intensity = THREE.MathUtils.lerp(1.26,.36,n);
+    renderer.toneMappingExposure = THREE.MathUtils.lerp(.87,.72,n);
+    scene.fog.color.setHSL(golden ? .072 : .57,.27,THREE.MathUtils.lerp(.79,.065,n));
+    scene.fog.near = THREE.MathUtils.lerp(550,340,n);
+    scene.fog.far = THREE.MathUtils.lerp(9850,7000,n);
+  }
   // Street-level haze hides the edge of the tile budget. Keep distant landmarks in aerial views.
   const streetView = S.mode === 'drive' && camera.position.y < 110;
-  if (streetView) { scene.fog.near = 700; scene.fog.far = LOW ? 2100 : 3000; }
+  if (streetView) { scene.fog.near = U.uReal.value ? 130 : 700; scene.fog.far = LOW ? 2100 : 3000; }
   for (const tile of buildings.group.children) {
     const { center, radius } = tile.geometry.boundingSphere;
     tile.visible = !streetView || camera.position.distanceToSquared(center) < (scene.fog.far + radius) ** 2;
@@ -2087,7 +2298,9 @@ function updateEnvironment(dt) {
   if (future.userData.crownMat) future.userData.crownMat.emissiveIntensity = 0.6 + n * 2.2;
   // shadow camera follows the view focus
   const alt = Math.max(1, camera.position.y);
-  const near = THREE.MathUtils.clamp(alt * 0.04, 1, 30);
+  updateRoads(alt, n);
+  // Increase depth precision above the skyline without clipping nearby towers or the chase car.
+  const near = THREE.MathUtils.clamp(Math.max(alt*.055, (alt-550)*.32),1,1200);
   if (Math.abs(camera.near - near) > 0.25) { camera.near = near; camera.updateProjectionMatrix(); }
   let fx, fz;
   if (S.mode === 'drive') { fx = S.car.x; fz = S.car.z; }
