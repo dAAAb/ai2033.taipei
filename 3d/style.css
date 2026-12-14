@@ -444,3 +444,21 @@ body.hard #toast{top:16%;bottom:auto}
   .sprinting .m-hint{font-size:12px}
   #sprintTop li{grid-template-columns:1.5em 2.5em 1fr;gap:5px}
 }
+
+/* Keep the flight control beside the accelerator, clear of the steering pad. */
+#jetPanel{position:absolute;right:16px;bottom:183px;min-width:128px;display:grid;grid-template-columns:28px auto;align-items:center;gap:1px 6px;padding:10px;color:#92efff;border:1px solid #6fccea90;border-radius:12px;background:var(--panel);pointer-events:auto;touch-action:none;font-size:16px;font-weight:800;line-height:1.3}
+#jetPanel small{color:#c8deeb;font-weight:500;font-size:12px}
+#jetPanel svg{width:28px;height:28px;grid-row:1/3;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#jetPanel:hover,#jetPanel.airborne,#jetJump.airborne{background:#92efff;color:#061a32;box-shadow:0 0 20px #54e5ff5c}
+#jetPanel:hover small,#jetPanel.airborne small{color:#194363}
+.can-fly #jetJump{position:absolute;bottom:0;right:calc(100% + 10px);font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap;padding:0}
+.can-fly #jetJump.airborne{font-size:13px}
+@media(max-width:820px) and (orientation:portrait){
+  #jetPanel{bottom:355px;right:12px}
+  .can-fly #jetJump{bottom:72px}
+}
+@media(max-height:540px) and (orientation:landscape){
+  #jetPanel{right:12px;bottom:78px}
+  .can-fly #jetJump{bottom:55px}
+  .can-fly #jetJump.airborne{font-size:12px}
+}

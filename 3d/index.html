@@ -118,6 +118,10 @@
     <div class="m-timer" id="mTimer" hidden><span id="mTime">0:00.00</span><small id="mLeg"></small></div>
     <div class="m-peek" id="mPeek" hidden></div>
   </div>
+  <button id="jetPanel" hidden title="空白鍵噴跳，長按飛得更高" aria-label="噴氣飛越，長按飛得更高">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 13 8-8 8 8M7 17l5-5 5 5m-5 0v4"/></svg>
+    <span id="jetLabel">噴氣飛越</span><small>空白鍵</small>
+  </button>
   <div id="flightHint" hidden></div>
   <div id="lane"><span id="laneDistance"></span><div><i id="laneTarget"></i><i id="laneCar"></i></div></div>
   <div id="stats" class="panel">
@@ -151,7 +155,7 @@
   <div id="tbtns">
     <button aria-label="油門或上升" id="tUp" class="tbtn">⬆︎</button>
     <button aria-label="煞車或下降" id="tDown" class="tbtn">⬇︎</button>
-    <button class="tbtn" id="jetJump" hidden>噴跳</button>
+    <button class="tbtn" id="jetJump" aria-label="噴氣跳躍" hidden>噴跳</button>
     <button aria-label="加速" id="tBoost" class="tbtn">⚡</button>
   </div>
 </div>
@@ -176,7 +180,8 @@
     <div class="card-body">
       <h2>操作說明</h2>
       <table>
-        <tr><th>開車</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向鍵；<kbd>空白</kbd> 煞車；按住 <kbd>Shift</kbd> 三段加速：加速 → 衝刺 → 極速（放開、煞車或撞到就回一般速度）</td></tr>
+        <tr><th>開車</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向鍵；<kbd>空白</kbd> 在 2026 和外送賽煞車，2033 探索時改用 <kbd>S</kbd> 減速。按住 <kbd>Shift</kbd> 三段加速：加速 → 衝刺 → 極速（放開、煞車或撞到就回一般速度）</td></tr>
+        <tr><th>2033 飛越</th><td>在 2033 開車探索時，按空白鍵或點「噴跳」起飛，長按可以飛得更高。空中能左右轉向，落地後才能再次起飛。外送計時賽維持地面駕駛。</td></tr>
         <tr><th>空拍</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動；<kbd>E</kbd>/<kbd>Q</kbd> 上升/下降；拖曳滑鼠轉視角</td></tr>
         <tr><th>視角</th><td>拖曳滑鼠旋轉、滾輪縮放</td></tr>
         <tr><th>快捷鍵</th><td><kbd>Y</kbd> 年份 <kbd>F</kbd> 開車/空拍 <kbd>N</kbd> 日夜 <kbd>T</kbd> 導覽 <kbd>R</kbd> 回到道路 <kbd>G</kbd> 外送賽</td></tr>

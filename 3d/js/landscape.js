@@ -51,8 +51,8 @@ export function aerialRoads(world, streets, order, roads, palette, bounds, size)
   sheet.receiveShadow = true;
   world.add(sheet);
   // Draw before the future park and translucent game effects.
-  streets.renderOrder = -3;
-  sheet.renderOrder = -2;
+  streets.renderOrder = -30;
+  sheet.renderOrder = -20;
   return (alt, night) => {
     const blend = THREE.MathUtils.smoothstep(alt, 380, 950);
     streets.visible = blend < 1;

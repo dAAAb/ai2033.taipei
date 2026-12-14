@@ -170,6 +170,22 @@ export function patchBuildingMaterial(mat, { instanced = false, glass = false } 
           diffuseColor.rgb = mix(diffuseColor.rgb, pane, winMask * detail * .93);
           diffuseColor.rgb *= mix(.52,1.0,smoothstep(0.0,6.0,vWin.y));
           winMask *= detail;
+          ${instanced ? `
+            if (uReal > .5) {
+              // At a distance retain the large facade bays, not a grid of pinprick windows.
+              float bay = vWin.x/9.6+vSeed;
+              float level = vWin.y/14.4;
+              float band = 1.-smoothstep(.01,.034+fwidth(level),abs(fract(level)-.5));
+              float fin = 1.-smoothstep(.008,.028+fwidth(bay),abs(fract(bay)-.5));
+              float blend = 1.-smoothstep(.16,.82,max(fwidth(bay),fwidth(level)));
+              vec3 facade = ${glass ? 'mix(vec3(.026,.082,.114),vec3(.19,.34,.41),smoothstep(1.,115.,vWin.y))'
+                : 'mix(vec3(.35,.315,.27),vec3(.49,.435,.37),vSeed)'};
+              diffuseColor.rgb = mix(facade,diffuseColor.rgb,.18+.68*detail);
+              diffuseColor.rgb *= 1.-blend*(band*.36+fin*.28);
+              reflected += vec3(.08,.125,.16)*(.5+.5*sin(bay*3.14))*blend*(1.-uNight);
+              diffuseColor.rgb *= .65+.35*smoothstep(0.,12.,vWin.y);
+            }
+          ` : ''}
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float lit = winMask * .78 * step(${glass ? '0.35' : '0.5'}, winRnd) * uNight;
@@ -197,7 +213,7 @@ export function buildingDepthMaterial() {
   return m;
 }
 
-export function patchRoadMaterial(mat, runway = false) {
+export function patchRoadMaterial(mat, runway = false, corridor = false) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = U.uNight; sh.uniforms.uReal = U.uReal;
     sh.vertexShader = sh.vertexShader
@@ -208,6 +224,18 @@ export function patchRoadMaterial(mat, runway = false) {
       .replace('#include <common>', '#include <common>\nuniform float uReal; uniform float uNight; varying vec3 vPave; varying vec3 vRoad; varying float vDist;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         float w = vRoad.z; float a = vRoad.y; float s = vRoad.x;
+        ${corridor ? `
+          // The 24 m carriageway and both 1.5 m shoulders occupy one ribbon.
+          // Use the padded cross-section to compute fractional pixel coverage.
+          float across = (a-.5)*w;
+          float footprint = clamp(fwidth(across),.01,32.);
+          float d = abs(across);
+          float total = clamp((13.5-d)/footprint+.5,0.,1.) - clamp((-13.5-d)/footprint+.5,0.,1.);
+          float inside = clamp((12.-d)/footprint+.5,0.,1.) - clamp((-12.-d)/footprint+.5,0.,1.);
+          float shoulder = 1.-inside/max(.001,total);
+          diffuseColor.a *= total;
+          w = 24.; a = .5 + across/w;
+        ` : ''}
         float near = 1.0 - smoothstep(${runway ? '600.0' : '160.0'}, ${runway ? '1800.0' : '420.0'}, vDist);
         // Fine aggregate and broad tyre wear, anchored to the road even while turning.
         vec2 grit = floor(vec2(a*w,s)*16.0);
@@ -241,6 +269,11 @@ export function patchRoadMaterial(mat, runway = false) {
           float yellow = (1.-smoothstep(.35-px*.5,.35+px*.5,abs(a-.5)*w))*min(1.,.7/px) * step(14.0, w);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92), clamp(edge * 0.8 + dash * 0.9, 0.0, 1.0) * near);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.75, 0.2), yellow * near);
+          ${corridor ? `
+            vec3 kerb = mix(vec3(.99,.58,.04),vec3(.31,.306,.288),uReal);
+            kerb *= 1.-.26*step(12.9,d)*(1.-smoothstep(.1,1.,footprint));
+            diffuseColor.rgb = mix(diffuseColor.rgb,kerb,shoulder);
+          ` : ''}
         `}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${runway ? `totalEmissiveRadiance += uNight*vec3(.02,.63,1.4)*(guides+strip*.24)*near;` : ''}
@@ -251,7 +284,7 @@ export function patchRoadMaterial(mat, runway = false) {
         }
         totalEmissiveRadiance += uNight * mix(vec3(.018,.033,.066),vec3(.14,.083,.035), pool*pool) * step(9.0,w);`);
   };
-  mat.customProgramCacheKey = () => 'road' + (runway ? 'R' : '');
+  mat.customProgramCacheKey = () => 'road' + (runway ? 'R' : corridor ? 'C' : '');
   return mat;
 }
 
@@ -299,7 +332,7 @@ export function buildBuildings(D, limit = Infinity, tileSize = 900) {
     tiles.get(key).push({ r, h: B.h[i], f: B.f[i], g, seed: hash(i), cx, cz });
     let minx = Infinity, maxx = -Infinity, minz = Infinity, maxz = -Infinity;
     for (const p of r) { if (p[0] < minx) minx = p[0]; if (p[0] > maxx) maxx = p[0]; if (p[1] < minz) minz = p[1]; if (p[1] > maxz) maxz = p[1]; }
-    footprints.push({ r, f: B.f[i], h: B.h[i], minx, maxx, minz, maxz });
+    footprints.push({ r, f: B.f[i], h: B.h[i], growth: g, minx, maxx, minz, maxz });
   }
   const mat = patchBuildingMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }));
   const depth = buildingDepthMaterial();

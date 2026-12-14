@@ -14,6 +14,8 @@ import { PHOTO, PHOTO_CREDIT, SIGN, MISSIONS, CHECKPOINTS, FINALE, STATS, TOUR, 
 import { resolutionController, readSetting, saveSetting, chime, unlockAudio } from './settings.js';
 import { newSprint, gates, radius, tick, height, flightTicks, difficulty } from './sprint.js';
 import { aerialRoads, atmosphere, canopy, mountainRange, pavers, treeShade } from './landscape.js';
+import { canFly, launch, moveJet } from './jet.js';
+import { parkPlan, visitors } from './park.js';
 import * as board from './board.js';
 
 const $ = (id) => document.getElementById(id);
@@ -103,6 +105,7 @@ const S = {
   mode: 'intro', // intro | drive | drone | tour | cutscene
   mission: 0, cpIndex: 0, finished: false,
   keys: {}, joy: { x: 0, y: 0 }, up: 0, down: 0, boost: false,
+  jet: null,
   car: { x: 0, z: 0, h: 0, v: 0, steer: 0 },
   drone: { pos: new THREE.Vector3(), yaw: 0, pitch: -0.5 },
   cam: { yaw: 0, pitch: 0.195, dist: 10.5, drag: false, lx: 0, ly: 0, userYawT: 0 },
@@ -179,7 +182,7 @@ async function build() {
   _wet = waterRings.map(r => ({ r, minx: Math.min(...r.map(p => p[0])), maxx: Math.max(...r.map(p => p[0])), minz: Math.min(...r.map(p => p[1])), maxz: Math.max(...r.map(p => p[1])) }));
   const waterMesh = new THREE.Mesh(flatPolys(waterRings, 0.05, c => c.set(0xffffff)), waterMaterial());
   waterMesh.material.polygonOffset = true; waterMesh.material.polygonOffsetFactor = -1; waterMesh.material.polygonOffsetUnits = -4;
-  world.add(waterMesh);
+  waterMesh.renderOrder = -32; world.add(waterMesh);
 
   setLoad(0.58, '畫出大街小巷…'); await frame();
   // roads
@@ -231,6 +234,7 @@ async function build() {
 
   setLoad(0.78, '布置松山機場…'); await frame();
   buildAirport(D);
+  airport.traverse(o => { if (o.material) o.renderOrder = -16; });
   setLoad(0.84, '種下 110 公頃的樹…'); await frame();
   buildFuture(D);
   buildTrees(forestTrees);
@@ -259,6 +263,7 @@ async function build() {
     const mode = new URLSearchParams(location.search).get('sprint');
     if (mode === 'select') chooseSprint();
     else if (mode !== null) startSprint(mode === 'hard');
+    else if (new URLSearchParams(location.search).get('year') === '2033') startGame(false,true);
   }
 }
 
@@ -349,24 +354,10 @@ function buildAirport(D) {
 
 // ---------------- 2033 future content ----------------
 function buildFuture(D) {
-  const F = D.future, sc = D.scale;
-  const park = flatToPts(F.park, sc), ai = flatToPts(F.ai, sc), live = flatToPts(F.live, sc);
-  const extra = (F.aiExtra || []).map(a => flatToPts(a, sc));
-  const zoneGeo = flatPolys([park, ai, live, ...extra], 0.14, (c, k) => c.setHex([0x5da34f, 0xcfd4d6, 0xd9cdb6][k] ?? 0xcfd4d6));
-  const zoneMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -16, transparent: true, opacity: 0 });
-  const zones = new THREE.Mesh(zoneGeo, zoneMat); zones.receiveShadow = true; future.add(zones);
-  future.userData.fadeMats = [zoneMat];
-  // meadow texture variation via a second translucent layer
-  const lakes = F.lakes.map(l => flatToPts(l, sc));
-  const lakeMat = waterMaterial(); lakeMat.opacity = 0; lakeMat.polygonOffset = true; lakeMat.polygonOffsetFactor = -1; lakeMat.polygonOffsetUnits = -18;
-  future.add(new THREE.Mesh(flatPolys(lakes, 0.16, c => c.set(0xffffff)), lakeMat)); future.userData.fadeMats.push(lakeMat);
-  // promenade on the old runway + paths
-  const spine = flatToPts(F.spine, sc);
-  const promMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -20 });
-  future.add(new THREE.Mesh(ribbons([spine], 0.18, () => 22, c => c.setHex(0xe8d7b5)), promMat));
-  const paths = F.paths.map(p => flatToPts(p, sc));
-  future.add(new THREE.Mesh(ribbons(paths, 0.18, () => 5, c => c.setHex(0xe9dfc8)), promMat));
-  future.userData.fadeMats.push(promMat);
+  const F = D.future;
+  const plan = future.userData.plan = parkPlan(future,D);
+  const {spine,paths,corridors} = plan;
+  future.userData.corridors = corridors;
   // promenade lamps (glow at night)
   const lampPts = []; for (let i = 1; i < spine.length; i++) { const a = spine[i - 1], b = spine[i]; const d = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let s = 0; s < d; s += 40) lampPts.push([a[0] + (b[0] - a[0]) * s / d, a[1] + (b[1] - a[1]) * s / d]); }
   const lampMat = new THREE.MeshStandardMaterial({ color: 0xfff0c8, emissive: 0xffd27a, emissiveIntensity: 0.2 });
@@ -412,48 +403,41 @@ function buildFuture(D) {
   aiTower.position.set(F.landmark[0], 0, F.landmark[1]); aiTower.rotation.y = -R.ang;
   future.add(aiTower);
 
-  // metro XY lines (glowing ribbons) and stations
-  const metroMat = (col) => new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -24 });
-  const mx = metroMat(0x58d8ff), my = metroMat(0xff5aa5);
-  future.add(new THREE.Mesh(ribbons([flatToPts(F.metroX.map(v => v * sc), sc)], 0.2, () => 9, c => c.set(0xffffff)), mx));
-  future.add(new THREE.Mesh(ribbons([flatToPts(F.metroY.map(v => v * sc), sc)], 0.21, () => 9, c => c.set(0xffffff)), my));
-  future.userData.metroMats = [mx, my];
+  // XY stations
   const stMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x58d8ff, emissiveIntensity: 0.6 });
   F.stations.forEach(([x, z]) => { const s = new THREE.Mesh(new THREE.CylinderGeometry(14, 14, 9, 24), stMat); s.position.set(x, 4.5, z); future.add(s); });
-  // new cross-river corridors & 民族東路 extension
-  const corr = F.corridors.map(c => flatToPts(c.c.map(v => v * sc), sc)).concat([flatToPts(F.minzu.map(v => v * sc), sc)]);
-  const corrMat = patchRoadMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -22 }));
-  const corrMesh = new THREE.Mesh(ribbons(corr, 0.19, () => 24, c => c.setHex(0x3a3d42)), corrMat); future.add(corrMesh);
-  const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -21 });
-  future.add(new THREE.Mesh(ribbons(corr, 0.185, () => 27, c => c.set(0xffffff)), edgeMat));
-  future.userData.fadeMats.push(corrMat, edgeMat);
-  future.userData.corridors = corr;
-
   // park visitors and drones
-  const ppl = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.35, 1.1, 3, 6).translate(0, 0.9, 0), new THREE.MeshLambertMaterial({ color: 0xffffff }), 360);
+  const ppl = visitors(360);
+  const walks = (paths.length ? paths : [spine]).map(path => {
+    const length = path.slice(1).reduce((sum,p,i) => sum+Math.hypot(p[0]-path[i][0],p[1]-path[i][1]),0);
+    return {path,length};
+  });
   ppl.userData.data = []; const pc = new THREE.Color();
-  for (let i = 0; i < 360; i++) {
-    const path = paths.length ? paths[i % paths.length] : spine;
-    ppl.userData.data.push({ path, s: Math.random(), v: (Math.random() < 0.5 ? -1 : 1) * (0.9 + Math.random() * 0.8) / 1000, off: (Math.random() - 0.5) * 4 });
-    ppl.setColorAt(i, pc.setHSL(Math.random(), 0.6, 0.55));
+  for (let i=0; i<ppl.count; i++) {
+    const {path,length} = walks[i%walks.length];
+    const speed = (Math.random()<.5 ? -1 : 1) * (.9+Math.random()*.8);
+    const tint = pc.setHSL(Math.random(),.43,.62).clone();
+    ppl.userData.data.push({path,s:Math.random(),v:speed/length,off:(Math.random()-.5)*3.6,tint});
   }
-  ppl.frustumCulled = false; future.add(ppl); future.userData.people = ppl;
+  future.add(ppl); future.userData.people = ppl;
   const drones = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.5, 2.4), new THREE.MeshStandardMaterial({ color: 0x222831, emissive: 0x58d8ff, emissiveIntensity: 0.8 }), 40);
   drones.frustumCulled = false; future.add(drones); future.userData.drones = drones;
 
   // collisions for new buildings
   future.userData.footprints = towerData.concat(homeData).map(d => rectFootprint(d));
 }
-function rectFootprint([x, z, w, d]) {
+function rectFootprint([x, z, w, d, height]) {
   const ca = Math.cos(R.ang), sa = Math.sin(R.ang);
   const r = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([a, b]) => [x + a * ca - b * sa, z + a * sa + b * ca]);
-  return { r, kind: 'f', minx: Math.min(...r.map(p => p[0])), maxx: Math.max(...r.map(p => p[0])), minz: Math.min(...r.map(p => p[1])), maxz: Math.max(...r.map(p => p[1])) };
+  return { r, kind: 'f', h:height+2.3, minx: Math.min(...r.map(p => p[0])), maxx: Math.max(...r.map(p => p[0])), minz: Math.min(...r.map(p => p[1])), maxz: Math.max(...r.map(p => p[1])) };
 }
 
 function buildTrees(forest) {
   const F = S.D.future;
   // Static trees first so 2026 skips the entire future park with three instance counts.
-  const all = forest.slice(0, LOW ? 2500 : 6000).map(t => [...t, 0]).concat(F.trees.slice(0, QUALITY.trees).map(t => [...t, 1]));
+  const park = F.trees.filter(([x,z]) => !nearCorridor(x,z,15)).slice(0,QUALITY.trees);
+  future.userData.parkTrees = park;
+  const all = forest.slice(0, LOW ? 2500 : 6000).map(t => [...t, 0]).concat(park.map(t => [...t, 1]));
   treeData = all;
   const { trunk, crownA, crownB } = makeTreeGeometries();
   const tM = new THREE.MeshLambertMaterial({ color: 0x6b4a2e });
@@ -477,7 +461,12 @@ function buildTrees(forest) {
 }
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3();
 function updateTrees(t) {
-  for (const mesh of Object.values(trees)) mesh.count = t <= .25 ? mesh.staticCount || 0 : mesh.instanceMatrix.count;
+  const leaves = future.userData.leaves;
+  const detailed = !!U.uReal.value && !!leaves;
+  if (leaves) leaves.count = detailed && t > .25 ? leaves.instanceMatrix.count : 0;
+  for (const mesh of Object.values(trees)) {
+    mesh.count = t <= .25 || (detailed && mesh !== trees.trunk) ? mesh.staticCount || 0 : mesh.instanceMatrix.count;
+  }
   treeData.forEach((d, i) => {
     if (!d[4] && trees.trunk.instanceMatrix.version > 0) return;
     const fut = d[4] === 1;
@@ -486,7 +475,9 @@ function updateTrees(t) {
     _p.set(d[0], fut ? 0.15 : 0.05, d[1]); _q.setFromAxisAngle(_s.set(0, 1, 0), i); _s.set(sc, sc, sc);
     _m.compose(_p, _q, _s);
     trees.trunk.setMatrixAt(i, _m); trees[d.slot[0]].setMatrixAt(d.slot[1], _m);
+    if (detailed && fut) leaves.setMatrixAt(i-trees.trunk.staticCount, _m);
   });
+  if (detailed) leaves.instanceMatrix.needsUpdate = true;
   trees.trunk.instanceMatrix.needsUpdate = trees.a.instanceMatrix.needsUpdate = trees.b.instanceMatrix.needsUpdate = true;
 }
 
@@ -1037,17 +1028,43 @@ function onRoad(x, z) {
 }
 let _corrSegs = null;
 function corridorSegs() { if (!_corrSegs) { _corrSegs = []; future.userData.corridors.forEach(l => { for (let i = 1; i < l.length; i++) _corrSegs.push({ a: l[i - 1], b: l[i], w: 24 }); }); } return _corrSegs; }
-function blocked(x, z) {
+function nearCorridor(x,z,margin) {
+  return corridorSegs().some(({a,b}) => {
+    const dx=b[0]-a[0], dz=b[1]-a[1];
+    const u=THREE.MathUtils.clamp(((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz),0,1);
+    return Math.hypot(x-a[0]-dx*u,z-a[1]-dz*u) < margin;
+  });
+}
+// Exploration also needs vertical clearance over the landmark, stations and new ponds.
+// Keep the competition's existing driveable area and scoring unchanged.
+function flightClearance(x,z) {
+  const [ax,az] = S.D.future.landmark;
+  if ((x-ax)**2+(z-az)**2 < 29**2) return 382;
+  const h = clearanceAt(x,z);
+  if (h) return h;
+  if (S.D.future.stations.some(([u,v])=>(x-u)**2+(z-v)**2 < 15**2)) return 11;
+  if (future.userData.plan.lakes.some(r=>pointInRing(x,z,r)) && !nearCorridor(x,z,13.5)) return 1.5;
+  return 0;
+}
+function blocked(x,z) { return clearanceAt(x,z) > 0; }
+function clearanceAt(x,z) {
+  let floor = 0;
   const fut = S.year > 0.5;
   const k = Math.floor(x / footprintGrid.cell) + ',' + Math.floor(z / footprintGrid.cell);
   for (const f of footprintGrid.g.get(k) || []) {
     if (fut && f.f === 1) continue;           // airport buildings are gone in 2033
     if (x < f.minx - 1 || x > f.maxx + 1 || z < f.minz - 1 || z > f.maxz + 1) continue;
-    if (pointInRing(x, z, f.r)) return true;
+    if (pointInRing(x, z, f.r)) {
+      const growth = fut && f.f === 2 ? f.growth : 0;
+      floor = Math.max(floor,f.h*(1+growth)+1);
+    }
   }
-  if (fut) for (const f of future.userData.footprints) { if (x > f.minx && x < f.maxx && z > f.minz && z < f.maxz && pointInRing(x, z, f.r)) return true; }
-  for (const w of _wet) { if (x >= w.minx && x <= w.maxx && z >= w.minz && z <= w.maxz && pointInRing(x, z, w.r)) return !onRoad(x, z); }
-  return false;
+  if (fut) for (const f of future.userData.footprints) {
+    if (x > f.minx && x < f.maxx && z > f.minz && z < f.maxz && pointInRing(x,z,f.r)) floor = Math.max(floor,f.h+1);
+  }
+  if (floor) return floor;
+  for (const w of _wet) { if (x >= w.minx && x <= w.maxx && z >= w.minz && z <= w.maxz && pointInRing(x, z, w.r)) return onRoad(x,z) ? 0 : 1.5; }
+  return 0;
 }
 
 // ---------------- input ----------------
@@ -1059,7 +1076,7 @@ addEventListener('keydown', (e) => {
   if (!$('legUp').hidden) { legUpKey(e); return; }
   if (S.mode === 'intro' || S.paused || S.race?.phase === 'done') return;
   if (e.code === 'Escape') { e.preventDefault(); if (!e.repeat) openSettings(); return; }
-  if (e.code === 'Space' && S.sprint?.hard) { e.preventDefault(); if (!e.repeat) jump(); return; }
+  if (e.code === 'Space' && (S.sprint?.hard || canFly(S))) { e.preventDefault(); if (!e.repeat) jump(); return; }
   if (e.code === 'Space' && e.target.matches('button:focus-visible')) return;
   S.keys[e.code] = true;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
@@ -1073,7 +1090,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyB') openBoardView();
   if (e.code === 'KeyR') resetCar();
 });
-addEventListener('keyup', (e) => { S.keys[e.code] = false; });
+addEventListener('keyup', (e) => { S.keys[e.code] = false; if (e.code === 'Space') releaseJet(); });
 canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && e.target !== canvas) return; S.cam.drag = true; S.cam.lx = e.clientX; S.cam.ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   if (!S.cam.drag) return;
@@ -1141,7 +1158,23 @@ function applyStyle() {
     m.frustumCulled = false;
     m.count = 0;
     world.add(m);
+    const park = future.userData.parkTrees;
+    future.userData.plan.detail(park,tiledMap);
+    const top = new THREE.PlaneGeometry(4,4).rotateX(-Math.PI/2).translate(0,4.2,0);
+    const leaves = future.userData.leaves = new THREE.InstancedMesh(
+      mergeGeometries([m.geometry,top]),m.material,park.length);
+    const colours = [0x587931,0x355f44,0x4c753e,0x7b8c49,0x698043].map(hex=>new THREE.Color(hex));
+    park.forEach((_,i)=>leaves.setColorAt(i,colours[i%colours.length]));
+    leaves.castShadow = true; leaves.frustumCulled = false;
+    future.add(leaves);
   }
+  updateTrees(S.year);
+  const crown = future.userData.crownMat;
+  crown.color.set(real ? 0x849197 : 0xffd34d);
+  crown.emissive.set(real ? 0x222019 : 0xffb300);
+  future.userData.roofG.material.color.set(real ? 0x496a37 : 0x5fae55);
+  towers.material.roughness = real ? .32 : .18;
+  towers.material.metalness = real ? .48 : .35;
   hills.visible = !real;
   if (terrain) terrain.visible = real;
   pavement.map = real ? tiledMap : plainMap;
@@ -1182,6 +1215,7 @@ applyQuality();
 quality.onchange = () => { saveSetting('quality', quality.value); applyQuality(); };
 
 function clearInput() {
+  releaseJet();
   S.keys = {}; S.up = S.down = S.joy.x = S.joy.y = 0;
   S.boost = S.cam.drag = false;
   if (S.sprint) S.sprint.jump = false;
@@ -1243,14 +1277,15 @@ $('cardOk').onclick = () => closeCard();
 $('fFree').onclick = () => { $('finale').hidden = true; S.paused = false; setMission(2); };
 function showHelp() { clearInput(); S.paused = true; $('help').hidden = false; $('helpOk').focus({ preventScroll:true }); }
 
-function startGame(tour) {
+function startGame(tour,park = false) {
   if (audioOn.checked) unlockAudio();
   $('intro').hidden = true; $('hud').hidden = false; if (isTouch) $('touch').hidden = false;
   S.mode = 'drive';
+  setTime(0);
+  if (park) { enterPark(); return; }
   if (blocked(S.car.x, S.car.z)) resetCar();
   const c = S.car; camera.position.set(c.x - Math.sin(c.h) * 60, 40, c.z - Math.cos(c.h) * 60); // swoop in from above
   setMission(0);
-  setTime(0);
   if (tour) startTour(); else toast(isTouch ? '左手轉向，右手按 ↑ 前進，按住 ⚡ 加速' : 'WASD 或方向鍵開車　按住 Shift 加速', 3200);
 }
 function toast(t, ms = 3500) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(el._t); el._t = setTimeout(() => el.hidden = true, ms); }
@@ -1321,7 +1356,10 @@ function finale() {
 // year / time / mode
 function toggleYear() { if (raceLock()) return; setYear(S.yearTarget > 0.5 ? 0 : 1); }
 function setYear(y) {
+  endJet(true);
   S.yearTarget = y; future.visible = true;
+  if (y && S.mission === 0) setMission(1);
+  else if (!y && S.mission === 1) setMission(0);
   banner(y ? '2033' : '2026', y ? '松山機場 → 臺北AI園區' : '回到現在：松山機場', 2200);
 }
 function cycleTime() { setTime((S.timeMode + 1) % 3); }
@@ -1331,6 +1369,7 @@ function setTime(m) {
 }
 function toggleMode() {
   if (raceLock()) return;
+  endJet(true);
   if (S.mode === 'tour') endTour();
   if (S.mode === 'drive') {
     S.mode = 'drone'; S.drone.pos.set(S.car.x - Math.sin(S.car.h) * 45, 180, S.car.z - Math.cos(S.car.h) * 45); S.drone.yaw = S.car.h + Math.PI; S.drone.pitch = -0.7;
@@ -1343,6 +1382,7 @@ function toggleMode() {
 }
 function resetCar() {
   if (S.race || S.sprint) return;   // no teleports mid-race
+  endJet(true);
   // put the car on the nearest major-road point that is not inside a building
   let best = null, bd = Infinity;
   for (const r of trafficRoads) for (const p of r.pts) { const d = Math.hypot(p[0] - S.car.x, p[1] - S.car.z); if (d < bd && !blocked(p[0], p[1])) { bd = d; best = p; } }
@@ -1351,6 +1391,7 @@ function resetCar() {
 
 // ---------------- cutscene: 2026 -> 2033 ----------------
 function transformCutscene() {
+  endJet(true);
   S.mode = 'cutscene'; S.cs = { t: 0 };
   $('mTitle').textContent = '時光機啟動'; $('mHint').textContent = '2026 → 2033：松山機場遷移，臺北AI園區誕生';
   banner('如果松山機場遷移……', '', 2600);
@@ -1363,11 +1404,22 @@ function updateCutscene(dt) {
   camera.lookAt(R.c[0], 0, R.c[1]);
   if (cs.t > 2.5 && S.yearTarget < 1) { S.yearTarget = 1; future.visible = true; banner('2033', '300 公頃 臺北AI園區', 3000); }
   if (cs.t > 13) {
-    S.mode = 'drive'; S.cpIndex = 0; setMission(1);
-    banner('任務完成！', '2033 已解鎖：開始探索', 2600);
-    // move the car next to the park
-    const p = S.zoneCentres.live; S.car.x = p[0]; S.car.z = p[1] + 120; if (blocked(S.car.x, S.car.z)) resetCar();
+    enterPark();
   }
+}
+function enterPark() {
+  S.mode = 'drive'; S.cpIndex = 0; S.look = null;
+  S.year = S.yearTarget = 1; S._futInit = false;
+  // Face north along the middle cross-river boulevard, with a clear launch path.
+  const [[x,z],[bx,bz]] = future.userData.corridors[1];
+  const startZ = 230;
+  Object.assign(S.car,{x:x+(bx-x)*(startZ-z)/(bz-z),z:startZ,h:Math.atan2(x-bx,z-bz),v:0,steer:0});
+  if (blocked(S.car.x,S.car.z)) resetCar();
+  S.cam.yaw = S.cam.userYawT = 0;
+  camera.position.set(S.car.x,14,S.car.z+34);
+  toolIcon('tbMode','drone','空拍');
+  setMission(1);
+  clearInput();
 }
 
 // ---------------- tour ----------------
@@ -1375,6 +1427,7 @@ function startTour() {
   if (!S.D || raceLock()) return;
   if (S.mode === 'tour') { endTour(); return; }
   if (S.mode !== 'tour') { S.prevMode = S.mode; S.prevYear = S.yearTarget; }
+  endJet(true);
   S.mode = 'tour'; S.tour = { t: 0 };
   toolIcon('tbTour','close','結束導覽');
   S.yearTarget = 0; $('caption').hidden = false; toast('再按一次「導覽」即可離開', 2500);
@@ -1510,7 +1563,7 @@ function updateBoostFx(dt) {
   // stage Ⅲ shock ring: spreads out behind the taxi
   if (fx.ringT > 0) {
     fx.ringT -= dt; const k = 1 - Math.max(0, fx.ringT) / 0.7;
-    fx.ring.position.set(c.x - Math.sin(c.h) * k * 9, 1.1, c.z - Math.cos(c.h) * k * 9);
+    fx.ring.position.set(c.x - Math.sin(c.h) * k * 9, taxi.position.y+.9, c.z - Math.cos(c.h) * k * 9);
     fx.ring.scale.setScalar(1.6 + k * 15); fx.ring.material.opacity = (1 - k) * 0.85;
     if (fx.ringT <= 0) fx.ring.visible = false;
   }
@@ -1573,6 +1626,7 @@ function raceLock() {
 }
 function startRace() {
   if (!S.ready || S.sprint) return;
+  endJet(true);
   track('race_start');
   ['card', 'help', 'finale', 'raceEnd', 'legUp'].forEach(id => $(id).hidden = true); S.paused = false; S.keys = {};
   if (S.mode === 'tour') endTour();
@@ -1927,9 +1981,64 @@ $('hardRun').onclick = () => startSprint(true);
 $('retry').onclick = () => { $('sprintResult').close(); startSprint(S.sprint.hard); };
 function jump() {
   const r = S.sprint;
-  if (r?.hard && !r.countdown && !r.air && !S.paused && r.next < gates.length) r.jump = true;
+  if (r?.hard && !r.countdown && !r.air && !S.paused && r.next < gates.length) {
+    r.jump = true;
+    return;
+  }
+  if (!canFly(S) || S.paused || S.jet) return;
+  if (flightClearance(S.car.x,S.car.z)) {
+    toast('請先開到空曠處起飛',1400);
+    return;
+  }
+  if (launch(S)) {
+    prepareJets();
+    chime(296,592,888);
+  }
 }
-$('jetJump').onpointerdown = e => { e.preventDefault(); jump(); };
+function releaseJet() { if (S.jet) S.jet.held = false; }
+for (const id of ['jetJump','jetPanel']) {
+  const control = $(id);
+  control.onpointerdown = e => {
+    e.preventDefault();
+    control.setPointerCapture(e.pointerId);
+    jump();
+  };
+  control.onlostpointercapture = releaseJet;
+  control.onclick = e => {
+    if (!e.detail) { jump(); releaseJet(); } // assistive technology activation
+  };
+}
+function endJet(recover = false) {
+  if (!S.jet) return;
+  if (recover) {
+    S.car.x = S.jet.safeX; S.car.z = S.jet.safeZ;
+    S.car.v = 0; S.look = null;
+  }
+  S.jet = null;
+  const {jets, shadow} = taxi.userData;
+  jets.visible = false;
+  shadow.position.set(0,.04,0); shadow.rotation.y = 0;
+  shadow.material.opacity = 1; shadow.scale.setScalar(1);
+  taxi.add(shadow);
+}
+function jetHUD() {
+  const enabled = canFly(S);
+  if (S.jet && !enabled) endJet(true);
+  const touch = $('jetJump'), panel = $('jetPanel');
+  if (S.sprint) return;
+  if (enabled !== document.body.classList.contains('can-fly')) {
+    document.body.classList.toggle('can-fly',enabled);
+    if (enabled) toast(isTouch ? '噴氣飛越已解鎖！長按「噴跳」飛得更高' : '噴氣飛越已解鎖！按空白鍵起跳，長按飛得更高',2900);
+  }
+  touch.hidden = !enabled || !isTouch;
+  panel.hidden = !enabled || isTouch;
+  if (!enabled) return;
+  const altitude = S.jet ? Math.max(0,Math.round(S.jet.y))+' m' : '';
+  const text = altitude || (isTouch ? '噴跳' : '噴氣飛越');
+  const label = isTouch ? touch : $('jetLabel');
+  if (label.textContent !== text) label.textContent = text;
+  (isTouch ? touch : panel).classList.toggle('airborne',!!S.jet);
+}
 function runwayPoint(at, offset) {
   return [R.a[0] + R.u[0]*at + R.n[0]*offset, R.a[1] + R.u[1]*at + R.n[1]*offset];
 }
@@ -1947,8 +2056,11 @@ function buildHoops(hard) {
     hoop.rotation.y = Math.atan2(...R.u);
     scene.add(hoop); hoops.push(hoop);
   }
+}
+function prepareJets() {
   const shadow = taxi.userData.shadow;
   scene.add(shadow); shadow.rotation.order = 'YXZ';
+  if (taxi.userData.jets) return;
   const plume = new THREE.ConeGeometry(.25,1,10,1,true).rotateZ(Math.PI).translate(0,-.5,0);
   const jets = new THREE.Group();
   for (const x of [-.76,.76]) for (const z of [-1.36,1.36]) {
@@ -1958,7 +2070,7 @@ function buildHoops(hard) {
     core.scale.set(.55,.72,.55);
     jets.add(flame,core);
   }
-  taxi.add(jets); taxi.userData.jets = jets;
+  jets.visible = false; taxi.add(jets); taxi.userData.jets = jets;
 }
 function showGate() {
   const r = S.sprint;
@@ -1977,6 +2089,8 @@ function startSprint(hard) {
   $('chooseSprint').close();
   if (audioOn.checked) unlockAudio();
   if (!hoops.length) buildHoops(hard);
+  prepareJets();
+  $('jetJump').textContent = '噴跳';
   planes.forEach(p => p.visible = false);
   clearInput();
   S.sprint = newSprint(hard);
@@ -2044,10 +2158,8 @@ function updateSprint(dt, steer, boost) {
   if (!gate) finishSprint(r);
 }
 
-function flightPose(r,c) {
-  const altitude = height(r.air)/1000;
-  const t = r.air/flightTicks;
-  const roll = (calm.checked ? .15*Math.sin(t*Math.PI) : Math.PI*2*t*t*(3-2*t))*r.spin;
+function flightPose(c,altitude,t,spin) {
+  const roll = (calm.checked ? .15*Math.sin(t*Math.PI) : Math.PI*2*t*t*(3-2*t))*spin;
   // Pivot through the cabin instead of rotating the wheels around the runway.
   taxi.rotation.z += roll;
   taxi.position.y += altitude + .92*(1-Math.cos(roll));
@@ -2055,10 +2167,10 @@ function flightPose(r,c) {
   taxi.position.z -= .92*Math.sin(roll)*Math.sin(c.h);
   const { shadow, jets } = taxi.userData;
   shadow.position.set(c.x,.25,c.z); shadow.rotation.y=c.h;
-  shadow.material.opacity = 1 - altitude*.067;
-  shadow.scale.setScalar(1 + altitude*.045);
-  jets.visible = !!r.air;
-  jets.scale.y = .88 + 1.7*Math.abs(Math.cos(t*Math.PI)) + .14*Math.sin(30*t);
+  shadow.material.opacity = Math.max(.08,1 - altitude*.067);
+  shadow.scale.setScalar(1 + Math.min(22,altitude)*.045);
+  jets.visible = altitude > 0;
+  jets.scale.y = .88 + 1.7*Math.abs(Math.cos(t*Math.PI)) + .14*Math.sin(30*(S.jet?.elapsed ?? t));
 }
 async function sprintTop(r) {
   const b = await board.sprintBoard(r.hard);
@@ -2124,16 +2236,25 @@ function updateCar(dt) {
     } else if (B.lv) { B.lv = 0; B.t = 0; }
     const max = BOOST.max[B.lv];
     if (thr > 0) { if (c.v < max) c.v = Math.min(max, c.v + thr * BOOST.acc[B.lv] * dt); } else if (thr < 0) c.v += thr * (c.v > 0 ? 78 : 27) * dt;
-    if (k.Space) c.v *= Math.pow(0.08, dt);
-    c.v *= Math.pow(thr === 0 ? 0.55 : 0.985, dt);
+    if (k.Space && !canFly(S)) c.v *= Math.pow(0.08, dt);
+    c.v *= Math.pow(!S.jet && thr === 0 ? 0.55 : 0.985, dt);
     if (c.v > max) c.v = Math.max(max, c.v - (c.v - max) * Math.min(1, dt * 1.6) - 6 * dt);   // ease down after a boost instead of snapping
     c.v = Math.max(c.v, -36);
     c.steer += (st - c.steer) * Math.min(1, dt * 8);
-    c.h += c.steer * dt * 2.6 * THREE.MathUtils.clamp(c.v / 12, -1, 1);
+    c.h += c.steer * dt * (S.jet ? 1.35 : 2.6) * THREE.MathUtils.clamp(c.v / 12, -1, 1);
     // move in steps of at most 2.5 m so fast taxis can't skip through a building corner between frames
-    const steps = Math.max(1, Math.ceil(Math.abs(c.v) * dt / 2.5)), sdt = dt / steps;
+    const steps = Math.max(S.jet ? Math.ceil(60*dt) : 1, Math.ceil(Math.abs(c.v) * dt / 2.5)), sdt = dt / steps;
     for (let i = 0; i < steps; i++) {
       const nx = c.x + Math.sin(c.h) * c.v * sdt, nz = c.z + Math.cos(c.h) * c.v * sdt;
+      if (S.jet) {
+        const status = moveJet(S.jet,c,nx,nz,sdt,flightClearance);
+        if (status !== 'air') {
+          endJet(status === 'recover');
+          if (status === 'recover') toast('已回到安全落點',1400);
+          else chime(330,440);
+        }
+        continue;
+      }
       const stuck = blocked(c.x, c.z);   // never trap the car if it is already inside a footprint
       if (!stuck && blocked(nx, nz)) {
         if (Math.abs(c.v) > 36) { toast('碰！小心駕駛 🚧', 1200); S.bst.shake = Math.max(S.bst.shake, Math.min(1, Math.abs(c.v) / 120)); }
@@ -2147,7 +2268,9 @@ function updateCar(dt) {
   }
   taxi.position.set(c.x, 0.2, c.z); taxi.rotation.y = c.h + (S.sprint ? c.steer * .18 : 0);
   taxi.rotation.z = -c.steer * Math.min(1, Math.abs(c.v) / 90) * 0.05;
-  if (S.sprint) flightPose(S.sprint,c);
+  const lift = S.sprint ? height(S.sprint.air)/1000 : S.jet?.y ?? 0;
+  if (S.sprint) flightPose(c,lift,S.sprint.air/flightTicks,S.sprint.spin);
+  else if (S.jet) flightPose(c,lift,Math.min(1,S.jet.elapsed/1.45),S.jet.spin);
   for (const w of taxi.userData.wheels) w.rotation.x += c.v / SPEED_SCALE * dt / 0.36;
   taxi.userData.tailMat.emissiveIntensity = k.Space || thr < 0 ? 4 : 0.65 + S.tod;
   const speed = String(kmh(c.v));
@@ -2158,12 +2281,14 @@ function updateCar(dt) {
   const pitch = Math.max(0.08, S.cam.pitch - B.fx * 0.045), lead = c.v * 0.085;
   const yaw = c.h + Math.PI + S.cam.yaw, dist = S.cam.dist + Math.abs(c.v) * 0.05 * (1 - B.fx * 0.65);
   tmpV.set(c.x + Math.sin(yaw) * dist * Math.cos(pitch) + Math.sin(c.h) * lead, 2 + dist * Math.sin(pitch), c.z + Math.cos(yaw) * dist * Math.cos(pitch) + Math.cos(c.h) * lead);
-  const lift = S.sprint ? height(S.sprint.air)/1000 : 0;
-  tmpV.y += lift*.75;
+  if (S.sprint) tmpV.y += lift*.75;
+  if (S.jet) tmpV.y += lift + Math.min(10,lift*.24);
   camera.position.sub(S.shakeOff);   // take last frame's shake out before smoothing
   camera.position.lerp(tmpV, 1 - Math.pow(0.0005, dt));
+  if (S.jet) camera.position.y = tmpV.y;
   if (!S.look) S.look = new THREE.Vector3(c.x, 2.2, c.z);
   S.look.lerp(tmpV2.set(c.x, 2.6 + lift, c.z), 1 - Math.pow(0.00002, dt));
+  if (S.jet) S.look.y = 2.6+lift;
   camera.lookAt(S.look);
   // shake: a jolt on every stage change or crash, a steady rumble in stages Ⅱ and Ⅲ
   const amp = B.shake * 0.55 + (B.lv >= 2 ? (B.lv - 1) * 0.045 : 0);
@@ -2215,15 +2340,26 @@ function updatePlanes(t) {
 }
 function updateFutureLife(dt, t) {
   const ppl = future.userData.people;
-  if (ppl && S.year > 0.05) {
-    ppl.userData.data.forEach((d, i) => {
-      d.s = (d.s + d.v * dt * 60 + 1) % 1;
-      const P = d.path; const idx = d.s * (P.length - 1); const a = P[Math.floor(idx)], b = P[Math.min(P.length - 1, Math.floor(idx) + 1)]; const f = idx % 1;
-      const x = a[0] + (b[0] - a[0]) * f + R.n[0] * d.off, z = a[1] + (b[1] - a[1]) * f + R.n[1] * d.off;
-      const k = Math.max(0.001, THREE.MathUtils.smoothstep(S.year, 0.8, 1));
-      _m.compose(_p.set(x, 0.2, z), _q.identity(), _s.set(k, k, k)); ppl.setMatrixAt(i, _m);
-    });
-    ppl.instanceMatrix.needsUpdate = true;
+  ppl.visible = S.year > .8 && camera.position.y < 260;
+  if (ppl.visible) {
+    let count = 0;
+    const size = THREE.MathUtils.smoothstep(S.year,.8,1);
+    for (const d of ppl.userData.data) {
+      d.s = (d.s + d.v*dt + 1)%1;
+      const idx = d.s*(d.path.length-1), a = d.path[Math.floor(idx)], b = d.path[Math.floor(idx)+1];
+      const dx = b[0]-a[0], dz = b[1]-a[1], length = Math.hypot(dx,dz) || 1;
+      const x = a[0]+dx*(idx%1)-dz/length*d.off, z = a[1]+dz*(idx%1)+dx/length*d.off;
+      const dist = camera.position.distanceTo(_p.set(x,.2,z));
+      if (dist>260 || nearCorridor(x,z,14)) continue;
+      const k = size*(1-THREE.MathUtils.smoothstep(dist,175,260));
+      _q.setFromAxisAngle(_s.set(0,1,0),Math.atan2(dx,dz)+(d.v<0 ? Math.PI : 0));
+      _m.compose(_p,_q,_s.setScalar(Math.max(.001,k)));
+      ppl.setMatrixAt(count,_m);
+      ppl.setColorAt(count++,d.tint);
+    }
+    ppl.count=count;
+    ppl.instanceMatrix.needsUpdate=true;
+    if (ppl.instanceColor) ppl.instanceColor.needsUpdate=true;
   }
   const dr = future.userData.drones;
   if (dr && S.year > 0.05) {
@@ -2236,7 +2372,7 @@ function updateFutureLife(dt, t) {
   }
   if (aiTower) {
     aiTower.userData.rings.forEach((r, i) => r.rotation.z = t * (0.2 + i * 0.1) * (i % 2 ? -1 : 1));
-    aiTower.userData.beam.material.opacity = 0.05 + S.tod * 0.22 * S.year;
+    aiTower.userData.beam.material.opacity = (U.uReal.value ? .002 : .05) + S.tod * .22 * S.year;
   }
 }
 
@@ -2250,10 +2386,9 @@ function updateEnvironment(dt) {
     S._futInit = true;
     updateFutureBuildings(S.year); updateTrees(S.year);
     const fo = THREE.MathUtils.smoothstep(S.year, 0.05, 0.45);
-    future.userData.fadeMats.forEach(m => m.opacity = fo);
-    future.userData.metroMats.forEach(m => m.opacity = fo * 0.75);
+    future.userData.plan.fade(fo);
     airport.traverse(o => { if (o.material) { o.material.transparent = true; o.material.opacity = 1 - fo; } });
-    airport.visible = S.year < 0.98; future.visible = S.year > 0.01;
+    airport.visible = fo < 1; future.visible = S.year > 0.01;
     const y = $('yearNum'); const yy = Math.round(2026 + S.year * 7); y.textContent = yy; y.parentElement.classList.toggle('future', S.year > 0.5);
   }
   S.tod += (S.todTarget - S.tod) * Math.min(1, dt * 1.2);
@@ -2282,8 +2417,13 @@ function updateEnvironment(dt) {
     scene.fog.far = THREE.MathUtils.lerp(9850,7000,n);
   }
   // Street-level haze hides the edge of the tile budget. Keep distant landmarks in aerial views.
-  const streetView = S.mode === 'drive' && camera.position.y < 110;
-  if (streetView) { scene.fog.near = U.uReal.value ? 130 : 700; scene.fog.far = LOW ? 2100 : 3000; }
+  const streetView = S.mode === 'drive' && camera.position.y < 185;
+  if (streetView) {
+    // No pop into or out of the aerial fog profile at the top of a sustained jump.
+    const rise = THREE.MathUtils.smoothstep(camera.position.y,35,185);
+    scene.fog.near = THREE.MathUtils.lerp(U.uReal.value ? 130 : 700,scene.fog.near,rise);
+    scene.fog.far = THREE.MathUtils.lerp(LOW ? 2100 : 3000,scene.fog.far,rise);
+  }
   for (const tile of buildings.group.children) {
     const { center, radius } = tile.geometry.boundingSphere;
     tile.visible = !streetView || camera.position.distanceToSquared(center) < (scene.fog.far + radius) ** 2;
@@ -2410,6 +2550,7 @@ function loop() {
     if (S.race) updateRace(dt);
   }
   updateEnvironment(dt);
+  jetHUD();
   updateStreetTrees();
   updateTraffic(dt);
   if (!S.sprint) updatePlanes(t);
@@ -2423,6 +2564,7 @@ function loop() {
   checkpointMesh.visible = hasTarget && !cinematic;
   if (checkpointMesh.visible) { checkpointMesh.rotation.y = t; checkpointMesh.scale.setScalar(1 + Math.sin(t * 4) * 0.05); }
   taxi.visible = S.mode === 'drive';
+  taxi.userData.shadow.visible = taxi.visible;
   if (!S.sprint) { camera.updateMatrixWorld(); updateLabels(); }
   if (!S.sprint && t - lastRadar > 1 / 24) { updateRadar(); lastRadar = t; }
   if (composer && quality.value !== 'low' && (quality.value === 'high' || S.tod > 0.25)) composer.render(); else renderer.render(scene, camera);
