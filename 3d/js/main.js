@@ -10,14 +10,17 @@ import {
   U, flatToPts, ringsOf, flatPolys, ribbons, pointInRing, signedArea, patchBuildingMaterial, patchRoadMaterial, waterMaterial,
   buildBuildings, makeTreeGeometries, makePlane, makeTaxi, makeTaipei101, makeGrandHotel, makeFerrisWheel, mergeGeometries,
 } from './city.js';
-import { PHOTO, PHOTO_CREDIT, SIGN, INTRO, MISSIONS, CHECKPOINTS, FINALE, STATS, TOUR, RACE } from './content.js';
+import { PHOTO, PHOTO_CREDIT, SIGN, MISSIONS, CHECKPOINTS, FINALE, STATS, TOUR, RACE } from './content.js';
+import { resolutionController, readSetting, saveSetting, chime, unlockAudio } from './settings.js';
+import { newSprint, gates, radius, advance } from './sprint.js';
 import * as board from './board.js';
 
 const $ = (id) => document.getElementById(id);
 // GA4 events (assets/js/ga.js): counts only, never the player's initials
 const track = (name, p) => { try { window.gtag && window.gtag('event', name, p); } catch {} };
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-const LOW = isTouch || Math.min(screen.width, screen.height) < 700 || /low=1/.test(location.search);
+const forceLow = new URLSearchParams(location.search).get('low') === '1';
+const LOW = forceLow || isTouch || Math.min(screen.width, screen.height) < 700;
 const QUALITY = { pixelRatio: Math.min(devicePixelRatio, LOW ? 1.25 : 1.75), shadows: !LOW, bloom: !LOW, trees: LOW ? 2600 : 5200, cars: LOW ? 120 : 260, buildings: LOW ? 26000 : 60000 };
 
 // ---------------- renderer / scene ----------------
@@ -47,7 +50,13 @@ renderer.shadowMap.enabled = QUALITY.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = makeEnvironment();
+function makeEnvironment() {
+  const generator = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment();
+  const target = generator.fromScene(room, 0.04);
+  room.dispose(); generator.dispose();
+  return target.texture;
+}
 scene.environmentIntensity = 0.55;
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 1.5, 26000);
 // phones in portrait see a very narrow slice at 60°; open the lens up so roads and checkpoints stay in view
@@ -58,6 +67,12 @@ camera.position.set(0, 600, 1200);
 scene.fog = new THREE.Fog(0xcfd8e3, 1500, 9000);
 
 const sky = new Sky(); sky.scale.setScalar(40000); scene.add(sky);
+// Peach horizon at sunset, cooler zenith. Keep the atmospheric sun and day sky.
+sky.material.fragmentShader = sky.material.fragmentShader.replace('gl_FragColor = vec4( retColor, 1.0 );', `
+  float dusk = 1.0 - smoothstep(.21,.75,vSunDirection.y);
+  vec3 gradient = mix(vec3(2.0,.68,.28),vec3(.055,.22,.54),smoothstep(.0,.48,direction.y));
+  retColor = mix(retColor, gradient + retColor*.22, dusk*.84);
+  gl_FragColor = vec4(retColor, 1.0);`);
 const sun = new THREE.Vector3();
 const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x6b5a40, 1.1); scene.add(hemi);
 const dir = new THREE.DirectionalLight(0xffe2b0, 2.4); dir.castShadow = QUALITY.shadows;
@@ -94,7 +109,7 @@ const S = {
   keys: {}, joy: { x: 0, y: 0 }, up: 0, down: 0, boost: false,
   car: { x: 0, z: 0, h: 0, v: 0, steer: 0 },
   drone: { pos: new THREE.Vector3(), yaw: 0, pitch: -0.5 },
-  cam: { yaw: 0, pitch: 0.28, dist: 16, drag: false, lx: 0, ly: 0, userYawT: 0 },
+  cam: { yaw: 0, pitch: 0.195, dist: 10.5, drag: false, lx: 0, ly: 0, userYawT: 0 },
   money: 0, moneyTarget: 0,
   race: null, // 2033 外送王 run in progress
   bst: { lv: 0, t: 0, fx: 0, shake: 0, flash: 0, kick: 0 }, // boost stage, time in stage, effect level 0-1, shake, flash, nose kick
@@ -103,21 +118,18 @@ const S = {
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 
 // ---------------- load ----------------
-function setLoad(p, t) { $('loadBar').style.width = Math.round(p * 100) + '%'; if (t) $('loadText').textContent = t; }
+function setLoad(p, t) { $('loadBar').style.width = Math.round(Math.min(1, p) * 100) + '%'; if (t) $('loadText').textContent = t; }
 async function fetchJSON(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(res.status + ' ' + url);
   const total = +res.headers.get('content-length') || 0;
   if (!res.body || !total) return res.json();
   const reader = res.body.getReader(); const chunks = []; let got = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; setLoad(0.05 + 0.45 * got / total, `下載臺北地圖 ${(got / 1e6).toFixed(1)} MB`); }
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; setLoad(0.05 + 0.45 * Math.min(1, got / total), `下載臺北地圖 ${(got / 1e6).toFixed(1)} MB`); }
   const all = new Uint8Array(got); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
   return JSON.parse(new TextDecoder().decode(all));
 }
 const frame = () => new Promise(r => requestAnimationFrame(r));
-
-$('introBody').innerHTML = INTRO.body;
-$('introQuote').textContent = INTRO.quote;
 
 // world containers
 const world = new THREE.Group(); scene.add(world);
@@ -138,7 +150,7 @@ async function build() {
 
   // ground
   const gTex = makeGroundTexture();
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000), new THREE.MeshLambertMaterial({ color: 0xe2ddd2, map: gTex }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000, 100, 100), new THREE.MeshLambertMaterial({ color: 0xe2ddd2, map: gTex }));
   gTex.repeat.set(600, 600);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; world.add(ground);
   addMountains();
@@ -164,6 +176,7 @@ async function build() {
 
   // water
   waterRings = D.water.map(w => flatToPts(w, sc));
+  _wet = waterRings.map(r => ({ r, minx: Math.min(...r.map(p => p[0])), maxx: Math.max(...r.map(p => p[0])), minz: Math.min(...r.map(p => p[1])), maxz: Math.max(...r.map(p => p[1])) }));
   const waterMesh = new THREE.Mesh(flatPolys(waterRings, 0.05, c => c.set(0xffffff)), waterMaterial());
   waterMesh.material.polygonOffset = true; waterMesh.material.polygonOffsetFactor = -1; waterMesh.material.polygonOffsetUnits = -4;
   world.add(waterMesh);
@@ -207,7 +220,7 @@ async function build() {
   setLoad(0.66, `蓋 ${D.buildings.h.length.toLocaleString()} 棟房子…`); await frame();
   buildings = buildBuildings(D, QUALITY.buildings);
   world.add(buildings.group);
-  footprintGrid = makeGrid(buildings.footprints.map(f => ({ ...f, kind: 'b' })));
+  footprintGrid = makeGrid(buildings.footprints);
   roadGrid = makeRoadGrid(roadLines.filter(r => !r.e));
 
   setLoad(0.78, '布置松山機場…'); await frame();
@@ -215,19 +228,27 @@ async function build() {
   setLoad(0.84, '種下 110 公頃的樹…'); await frame();
   buildFuture(D);
   buildTrees(forestTrees);
+  await frame();
   buildStreetTrees();
   buildSigns();
   setLoad(0.9, '放上地標與車流…'); await frame();
   buildLandmarks(D);
   buildTraffic();
   buildPlayer(D);
+  buildGuides();
   buildBoostFx();
   buildLabels(D);
-  minimapImgs = [drawMinimap(D, 0), drawMinimap(D, 1)];
+  await frame();
+  minimapImgs[0] = drawMinimap(D, 0);
+  await frame();
+  minimapImgs[1] = drawMinimap(D, 1);
   S.ready = true;
-  setLoad(1, '完成！按「開始任務」上路');
+  document.querySelector('.load').style.visibility = 'hidden';
+  $('btnSprint').disabled = false;
+  if (!$('boardView').hidden) $('bvRace').hidden = false;
   $('btnStart').disabled = false; $('btnTour').disabled = false; $('btnRace').disabled = false;
-  if (/[?&]race\b/.test(location.search)) startRace();   // shared challenge links drop straight into the race
+  if (/[?&]race\b/.test(location.search)) startRace();
+  else if (new URLSearchParams(location.search).has('sprint')) startSprint();   // shared challenge links drop straight into the race
 }
 
 function makeGroundTexture() {
@@ -292,15 +313,27 @@ function buildAirport(D) {
     let cx = 0, cz = 0; a.forEach(p => { cx += p[0]; cz += p[1]; }); cx /= a.length; cz /= a.length;
     for (let i = -3; i <= 3; i++) stands.push([cx + R.u[0] * i * 70, cz + R.u[1] * i * 70]);
   }
-  const base = makePlane();
+  // Bake the plane parts once, then draw the whole apron as one instanced mesh.
+  const base = makePlane(), parts = [];
+  for (const mesh of base.children) {
+    mesh.updateMatrix();
+    const geom = mesh.geometry.clone().applyMatrix4(mesh.matrix);
+    const colors = new Float32Array(geom.attributes.position.count * 3);
+    for (let i=0; i<colors.length; i+=3) mesh.material.color.toArray(colors, i);
+    geom.setAttribute('color',new THREE.BufferAttribute(colors,3));
+    parts.push(geom);
+  }
+  const planeGeo = mergeGeometries(parts);
+  const parked = new THREE.InstancedMesh(planeGeo,new THREE.MeshLambertMaterial({vertexColors:true}),stands.length);
+  parked.castShadow = true; airport.add(parked);
   stands.forEach(([x, z, a], i) => {
-    const p = base.clone(); p.position.set(x, 3, z);
+    const p = new THREE.Object3D(); p.position.set(x, 3, z);
     p.rotation.y = a !== undefined ? -Math.atan2(Math.cos(a), Math.sin(a)) : -R.ang + Math.PI / 2 + (Math.random() - 0.5) * 0.3;
     p.scale.setScalar(0.95 + Math.random() * 0.15);
-    airport.add(p);
+    p.updateMatrix(); parked.setMatrixAt(i, p.matrix);
   });
   // moving planes: one taking off, one landing
-  for (let i = 0; i < 2; i++) { const p = base.clone(); p.userData.phase = i * 0.5; scene.add(p); planes.push(p); }
+  for (let i = 0; i < 2; i++) { const p = new THREE.Mesh(planeGeo,new THREE.MeshLambertMaterial({vertexColors:true})); p.castShadow = true; p.userData.phase = i * 0.5; scene.add(p); planes.push(p); }
 }
 
 // ---------------- 2033 future content ----------------
@@ -408,7 +441,8 @@ function rectFootprint([x, z, w, d]) {
 
 function buildTrees(forest) {
   const F = S.D.future;
-  const all = F.trees.slice(0, QUALITY.trees).map(t => [...t, 1]).concat(forest.slice(0, LOW ? 2500 : 6000).map(t => [...t, 0]));
+  // Static trees first so 2026 skips the entire future park with three instance counts.
+  const all = forest.slice(0, LOW ? 2500 : 6000).map(t => [...t, 0]).concat(F.trees.slice(0, QUALITY.trees).map(t => [...t, 1]));
   treeData = all;
   const { trunk, crownA, crownB } = makeTreeGeometries();
   const tM = new THREE.MeshLambertMaterial({ color: 0x6b4a2e });
@@ -419,10 +453,12 @@ function buildTrees(forest) {
     a: new THREE.InstancedMesh(crownA, cM, Math.max(1, nA)),
     b: new THREE.InstancedMesh(crownB, cM.clone(), Math.max(1, nB)),
   };
+  trees.a.material.vertexColors = true;
   const c = new THREE.Color();
   let ia = 0, ib = 0;
   all.forEach((t, i) => {
     t.slot = t[3] === 1 ? ['b', ib++] : ['a', ia++];
+    if (!t[4]) { trees.trunk.staticCount = i+1; trees.a.staticCount = ia; trees.b.staticCount = ib; }
     trees[t.slot[0]].setColorAt(t.slot[1], c.setHSL(0.26 + Math.random() * 0.08, 0.45 + Math.random() * 0.2, 0.28 + Math.random() * 0.12));
   });
   for (const k of ['trunk', 'a', 'b']) { trees[k].castShadow = true; trees[k].frustumCulled = false; world.add(trees[k]); }
@@ -430,7 +466,9 @@ function buildTrees(forest) {
 }
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3();
 function updateTrees(t) {
+  for (const mesh of Object.values(trees)) mesh.count = t <= .25 ? mesh.staticCount || 0 : mesh.instanceMatrix.count;
   treeData.forEach((d, i) => {
+    if (!d[4] && trees.trunk.instanceMatrix.version > 0) return;
     const fut = d[4] === 1;
     const k = fut ? THREE.MathUtils.smoothstep(t, 0.25 + (i % 97) / 97 * 0.5, 0.5 + (i % 97) / 97 * 0.5) : 1;
     const sc = d[2] / 8 * Math.max(0.001, k);   // never 0: instanced normals are divided by the squared scale
@@ -466,9 +504,47 @@ function openGround(x, z) {
       if (Math.hypot(x - ax - dx * t, z - az - dz * t) < s.w / 2 + 2) return false;
     }
   }
-  _wet ??= waterRings.map(r => ({ r, minx: Math.min(...r.map(p => p[0])), maxx: Math.max(...r.map(p => p[0])), minz: Math.min(...r.map(p => p[1])), maxz: Math.max(...r.map(p => p[1])) }));
+
   return !_wet.some(w => x > w.minx && x < w.maxx && z > w.minz && z < w.maxz && pointInRing(x, z, w.r));
 }
+// Position street lights on a subset of the same safe verges as the trees.
+// Both the pole and the luminous head share the street-tree patch's update cadence.
+function streetLights() {
+  const pole = new THREE.CylinderGeometry(.085,.145,8,6,1,true).translate(0,4,0);
+  const arm = new THREE.BoxGeometry(.13,.15,3.3).translate(0,8,1.6);
+  const post = new THREE.InstancedMesh(mergeGeometries([pole,arm]), new THREE.MeshLambertMaterial({color:0x485566}), 650);
+  const lamp = new THREE.InstancedMesh(new THREE.BoxGeometry(.48,.2,1.45).translate(0,7.9,3.1),
+    new THREE.MeshStandardMaterial({ color:0xffefc6, emissive:0xffbc68 }),650);
+  post.frustumCulled = lamp.frustumCulled = false;
+  world.add(post,lamp);
+  return { post, lamp };
+}
+
+// Follow the centreline through the bends on 敦化北路 and around the terminal loop.
+// These are control points on city.json's ground roads, expressed in map metres.
+const approach = [[-213,1168],[-148.5,1021],[-132.5,986.5],[-92,898],[-92,852],[-83.5,841],
+  [-51.5,821.5],[-36,817],[30,814.5],[76.5,813.5],[96.5,812],[111.5,802],[119,780],[116,722.5],[115,697],[104,688]];
+let guides;
+function buildGuides() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-1.45,-.9); shape.lineTo(0,.1); shape.lineTo(1.45,-.9);
+  shape.lineTo(1.45,-.16); shape.lineTo(0,.84); shape.lineTo(-1.45,-.16);
+  const geometry = new THREE.ShapeGeometry(shape).rotateX(Math.PI/2);
+  const mat = new THREE.MeshBasicMaterial({ color:0xffcc21, side:THREE.DoubleSide, transparent:true, opacity:.87, toneMapped:false, depthWrite:false });
+  guides = new THREE.InstancedMesh(geometry,mat,64);
+  const path = new THREE.CurvePath();
+  for (let i=1; i<approach.length; i++) {
+    path.add(new THREE.LineCurve(new THREE.Vector2(...approach[i-1]),new THREE.Vector2(...approach[i])));
+  }
+  let count=0;
+  for (let d=18; d<path.getLength()-20; d+=16) {
+    const p = path.getPoint(d/path.getLength()), dir = path.getPoint((d+2)/path.getLength()).sub(p);
+    guides.setMatrixAt(count++,new THREE.Matrix4().makeRotationY(Math.atan2(dir.x,dir.y)).setPosition(p.x,.23,p.y));
+  }
+  guides.count=count;
+  scene.add(guides);
+}
+
 function buildStreetTrees() {
   const gap = { 1: 14, 2: 13, 3: 16, 4: 21 };   // metres between trees: trunk, primary, secondary, tertiary roads
   const clear = (x, z) => !onRoad(x, z) && openGround(x, z);
@@ -488,7 +564,7 @@ function buildStreetTrees() {
           if (!grid.has(k)) grid.set(k, []);
           // x, z, size, turn, crown colour: mostly camphor / banyan greens, and about one in four a 台灣欒樹 in its autumn yellow or rust
           const rnd = Math.random();
-          grid.get(k).push([tx, tz, 1 + Math.random() * 0.4, Math.random() * 6.28, rnd < 0.14 ? 3 : rnd < 0.24 ? 4 : Math.floor(Math.random() * 3)]);
+          grid.get(k).push([tx, tz, 1 + Math.random() * 0.4, Math.random() * 6.28, rnd < 0.14 ? 3 : rnd < 0.24 ? 4 : Math.floor(Math.random() * 3), Math.atan2(x-tx,z-tz), Math.floor(next/sp)%3 === 1]);
         }
       }
       walked += L;
@@ -496,9 +572,9 @@ function buildStreetTrees() {
   }
   const { trunk, crownA } = makeTreeGeometries();
   street = {
-    grid, cx: Infinity, cz: Infinity,
+    grid, cx: Infinity, cz: Infinity, ...streetLights(),
     trunk: new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: 0x5e4129 }), STREET.cap),
-    crown: new THREE.InstancedMesh(crownA, new THREE.MeshLambertMaterial({ color: 0xffffff }), STREET.cap),
+    crown: new THREE.InstancedMesh(crownA, new THREE.MeshLambertMaterial({ vertexColors: true }), STREET.cap),
     cols: [0x3f6f35, 0x4d7f3a, 0x5d8c42, 0xc9a332, 0xa8613a].map(c => new THREE.Color(c)),
   };
   street.crown.setColorAt(0, street.cols[0]);   // create the colour buffer before the first draw compiles the shader
@@ -614,15 +690,21 @@ function updateStreetTrees() {
     }
   }
   cells.sort((a, b) => a[0] - b[0]);   // nearest first, so the cap only ever drops the far edge
-  let n = 0;
+  let n = 0, lights = 0;
   for (const [, list] of cells) {
     for (const t of list) {
       if (n >= STREET.cap) break;
+      if (t[6] && lights < 650) {
+        _m.makeRotationY(t[5]).setPosition(t[0] + Math.sin(t[5])*2,0,t[1] + Math.cos(t[5])*2);
+        street.post.setMatrixAt(lights,_m); street.lamp.setMatrixAt(lights++,_m);
+      }
       _m.compose(_p.set(t[0], 0.05, t[1]), _q.setFromAxisAngle(_s.set(0, 1, 0), t[3]), _s.set(t[2], t[2], t[2]));
       street.trunk.setMatrixAt(n, _m); street.crown.setMatrixAt(n, _m); street.crown.setColorAt(n, street.cols[t[4]]);
       n++;
     }
   }
+  street.post.count = street.lamp.count = lights;
+  street.post.instanceMatrix.needsUpdate = street.lamp.instanceMatrix.needsUpdate = true;
   street.trunk.count = street.crown.count = n;
   street.trunk.instanceMatrix.needsUpdate = street.crown.instanceMatrix.needsUpdate = true;
   if (street.crown.instanceColor) street.crown.instanceColor.needsUpdate = true;
@@ -840,7 +922,7 @@ function updateLabels() {
       tmpV.copy(L.pos).project(camera);
       const x = (tmpV.x * 0.5 + 0.5) * w, y = (-tmpV.y * 0.5 + 0.5) * h;
       // only float it over the world inside the area the HUD panels leave free
-      if (tmpV.z < 1 && x > w * 0.06 && x < w * 0.94 && y > h * 0.2 + 40 && y < h * 0.72) {
+      if (tmpV.z < 1 && x > Math.min(120,w*.29) && x < w - Math.min(120,w*.29) && y > h * 0.2 + 40 && y < h * 0.72) {
         if (L.el.classList.contains('edge')) { L.el.classList.remove('edge'); L.w = 0; }
         cand.push({ L, d: camera.position.distanceTo(L.pos), x, y });
       } else edge = L;
@@ -849,6 +931,7 @@ function updateLabels() {
     const okWhen = L.when === 'both' || (L.when === 'future') === fut;
     const d = camera.position.distanceTo(L.pos);
     let ok = okWhen && d < L.max && d > L.min;
+    if (S.mode === 'drive' && (d > 950 || L.pri < 2 || S.race || S.mission === 0)) ok = false;
     if (ok) {
       tmpV.copy(L.pos).project(camera);
       ok = tmpV.z < 1 && Math.abs(tmpV.x) < 1.05 && Math.abs(tmpV.y) < 1.05;
@@ -866,7 +949,7 @@ function updateLabels() {
     if (!L.w) { L.el.style.display = 'block'; L.w = L.el.offsetWidth; L.h = L.el.offsetHeight; L.vis = true; }
     const sc = THREE.MathUtils.clamp(1400 / c.d, 0.6, 1.15);
     const bw = L.w * sc, bh = L.h * sc, x0 = c.x - bw / 2, y0 = c.y - bh - 8 * sc;
-    const hit = shown >= 22 || placed.some(r => x0 < r[2] + 6 && x0 + bw > r[0] - 6 && y0 < r[3] + 4 && y0 + bh > r[1] - 4);
+    const hit = (L !== S.cpLabel && (x0 < 2 || x0 + bw > w - 2 || y0 < 4)) || shown >= 22 || placed.some(r => x0 < r[2] + 6 && x0 + bw > r[0] - 6 && y0 < r[3] + 4 && y0 + bh > r[1] - 4);
     if (hit) { if (L.vis) { L.el.style.display = 'none'; L.vis = false; } continue; }
     placed.push([x0, y0, x0 + bw, y0 + bh]); shown++;
     L.el.style.transform = `translate(${c.x.toFixed(1)}px,${c.y.toFixed(1)}px) translate(-50%,-100%) scale(${sc.toFixed(3)})`;
@@ -938,18 +1021,23 @@ function blocked(x, z) {
     if (pointInRing(x, z, f.r)) return true;
   }
   if (fut) for (const f of future.userData.footprints) { if (x > f.minx && x < f.maxx && z > f.minz && z < f.maxz && pointInRing(x, z, f.r)) return true; }
-  for (const r of waterRings) { if (pointInRing(x, z, r)) return !onRoad(x, z); }
+  for (const w of _wet) { if (x >= w.minx && x <= w.maxx && z >= w.minz && z <= w.maxz && pointInRing(x, z, w.r)) return !onRoad(x, z); }
   return false;
 }
 
 // ---------------- input ----------------
 addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+  if ($('settings').open || $('sprintResult').open || e.target.tagName === 'INPUT') return;
+  if (!$('help').hidden) { if (['Escape', 'KeyH'].includes(e.code)) $('helpOk').click(); return; }
   if (!$('boardView').hidden) { if (['Escape', 'Enter', 'KeyB'].includes(e.code)) { e.preventDefault(); closeBoardView(); } return; }
   if (!$('raceEnd').hidden) { initialsKey(e); return; }
   if (!$('legUp').hidden) { legUpKey(e); return; }
+  if (S.mode === 'intro' || S.paused || S.race?.phase === 'done') return;
+  if (e.code === 'Escape') { e.preventDefault(); if (!e.repeat) openSettings(); return; }
+  if (e.code === 'Space' && e.target.matches('button:focus-visible')) return;
   S.keys[e.code] = true;
-  if (S.mode === 'intro') return;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.repeat || (S.sprint && !['KeyN','KeyH'].includes(e.code))) return;
   if (e.code === 'KeyG' && !S.race) startRace();
   if (e.code === 'KeyY') toggleYear();
   if (e.code === 'KeyF') toggleMode();
@@ -958,7 +1046,6 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') showHelp();
   if (e.code === 'KeyB') openBoardView();
   if (e.code === 'KeyR') resetCar();
-  if (['ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', (e) => { S.keys[e.code] = false; });
 canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && e.target !== canvas) return; S.cam.drag = true; S.cam.lx = e.clientX; S.cam.ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
@@ -968,7 +1055,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (S.mode === 'drone') { S.drone.yaw -= dx * 0.004; S.drone.pitch = THREE.MathUtils.clamp(S.drone.pitch - dy * 0.004, -1.45, 0.4); }
   else { S.cam.yaw -= dx * 0.006; S.cam.pitch = THREE.MathUtils.clamp(S.cam.pitch + dy * 0.004, 0.05, 1.3); S.cam.userYawT = 2.5; }
 });
-canvas.addEventListener('pointerup', () => { S.cam.drag = false; });
+canvas.addEventListener('lostpointercapture', () => { S.cam.drag = false; });
 canvas.addEventListener('wheel', (e) => { S.cam.dist = THREE.MathUtils.clamp(S.cam.dist * (1 + Math.sign(e.deltaY) * 0.1), 7, 90); if (S.mode === 'drone') S.drone.pos.y = THREE.MathUtils.clamp(S.drone.pos.y * (1 + Math.sign(e.deltaY) * 0.1), 8, 3000); }, { passive: true });
 // joystick
 (() => {
@@ -982,7 +1069,91 @@ canvas.addEventListener('wheel', (e) => { S.cam.dist = THREE.MathUtils.clamp(S.c
   hold($('tUp'), 'up'); hold($('tDown'), 'down'); hold($('tBoost'), 'boost');
 })();
 
+// Settings share the same pause path on touchscreen and keyboard.
+const adapt = resolutionController();
+const quality = $('quality'), calm = $('calm'), audioOn = $('audioOn');
+quality.value = forceLow ? 'low' : readSetting('quality', 'auto');
+if (!quality.value) quality.value = 'auto';
+calm.checked = readSetting('calm', matchMedia('(prefers-reduced-motion: reduce)').matches);
+audioOn.checked = readSetting('sound', false);
+function setSound() {
+  $('sound').setAttribute('aria-pressed', String(audioOn.checked));
+  $('sound').querySelector('span').textContent = audioOn.checked ? '音效開' : '音效關';
+}
+setSound();
+audioOn.onchange = () => {
+  saveSetting('sound', audioOn.checked);
+  setSound();
+  if (audioOn.checked) { unlockAudio(); chime(523, 784); }
+};
+$('sound').onclick = () => { audioOn.checked = !audioOn.checked; audioOn.onchange(); };
+calm.onchange = () => saveSetting('calm', calm.checked);
+
+let dirty = true;
+function fitRenderer(scale) {
+  const low = quality.value === 'low', high = quality.value === 'high';
+  const cap = low ? 1 : high ? 2 : QUALITY.pixelRatio;
+  const ratio = Math.min(devicePixelRatio, cap, Math.sqrt((high ? 4200000 : low ? 900000 : 2600000) / (innerWidth * innerHeight))) * scale;
+  if (renderer.getPixelRatio() !== ratio) {
+    renderer.setPixelRatio(ratio);
+    if (composer) composer.setPixelRatio(ratio);
+  }
+  dirty = true;
+}
+function applyQuality() {
+  dir.castShadow = renderer.shadowMap.enabled = quality.value === 'high' || (quality.value === 'auto' && QUALITY.shadows);
+  fitRenderer(adapt(0, true));
+}
+applyQuality();
+quality.onchange = () => { saveSetting('quality', quality.value); applyQuality(); };
+
+function clearInput() {
+  S.keys = {}; S.up = S.down = S.joy.x = S.joy.y = 0;
+  S.boost = S.cam.drag = false;
+  $('knob').style.transform = '';
+}
+function openSettings() {
+  if (S.paused || $('settings').open || S.race?.phase === 'done') return;
+  clearInput();
+  S.paused = true;
+  $('recover').hidden = S.mode !== 'drive' || !!S.race || !!S.sprint;
+  $('backMenu').hidden = S.mode === 'intro';
+  $('settings').showModal();
+}
+$('recover').onclick = () => { resetCar(); $('settings').close(); };
+$('settings').onclose = () => { S.paused = false; clearInput(); };
+$('options').onclick = $('tbOptions').onclick = openSettings;
+$('menuRank').onclick = () => openBoardView();
+addEventListener('blur', clearInput);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && S.ready && S.mode !== 'intro' && !S.paused) openSettings();
+});
+
 // ---------------- UI wiring ----------------
+// Shared line icons keep the touch controls legible when text labels collapse.
+const icons = {
+  flag: 'M5 22V3Q9 1 13 3T21 3V14Q17 16 13 14T5 14M5 8Q9 6 13 8T21 8M13 3V14',
+  trophy: 'M6 3H18V8Q18 15 12 15T6 8ZM6 5H2Q2 11 7 11M18 5H22Q22 11 17 11M12 15V20M7 21H17',
+  year: 'M3 11a9 9 0 1 1 2 7M3 5V11H9M12 7V12L16 14',
+  drone: 'M7 7 17 17M17 7 7 17M5 9a4 4 0 1 1 4-4M15 5a4 4 0 1 1 4 4M19 15a4 4 0 1 1-4 4M9 19a4 4 0 1 1-4-4',
+  car: 'M4 10 6 5H18L20 10M3 18V21M21 18V21M2 11H22V18H2ZM6 14H8M16 14H18',
+  moon: 'M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z',
+  sun: 'M7 12A5 5 0 1 0 17 12 5 5 0 1 0 7 12M12 1V4M12 20V23M1 12H4M20 12H23M4 4 6 6M18 18 20 20M4 20 6 18M18 6 20 4',
+  dusk: 'M2 17H22M5 21H19M6 15A6 6 0 0 1 18 15M12 2V6M4 6 6 8M20 6 18 8',
+  tour: 'M3 12A9 9 0 1 0 21 12 9 9 0 1 0 3 12M10 8 16 12 10 16Z',
+  help: 'M3 12A9 9 0 1 0 21 12 9 9 0 1 0 3 12M9 9C9 5 16 5 15 10Q15 11 12 13V14M12 17V17.2',
+  settings: 'M3 6H8M12 6H21M3 17H13M17 17H21M7.5 6A2.5 2.5 0 1 0 12.5 6 2.5 2.5 0 1 0 7.5 6M12.5 17A2.5 2.5 0 1 0 17.5 17 2.5 2.5 0 1 0 12.5 17',
+  close: 'M5 5 19 19M5 19 19 5',
+};
+function toolIcon(id, icon, label) {
+  const button = $(id);
+  button.querySelector('path').setAttribute('d', icons[icon]);
+  if (label) button.querySelector('b').textContent = label;
+  button.setAttribute('aria-label', label || button.title);
+}
+for (const button of document.querySelectorAll('.tb')) toolIcon(button.id,button.dataset.icon);
+
+
 $('btnStart').onclick = () => startGame(false);
 $('btnTour').onclick = () => startGame(true);
 $('btnRace').onclick = () => startRace();
@@ -992,19 +1163,20 @@ $('tbMode').onclick = () => toggleMode();
 $('tbTime').onclick = () => cycleTime();
 $('tbTour').onclick = () => startTour();
 $('tbHelp').onclick = () => showHelp();
-$('helpOk').onclick = () => { $('help').hidden = true; };
+$('helpOk').onclick = () => { $('help').hidden = true; S.paused = false; clearInput(); };
 $('cardOk').onclick = () => closeCard();
-$('fFree').onclick = () => { $('finale').hidden = true; setMission(2); };
-function showHelp() { $('help').hidden = false; }
+$('fFree').onclick = () => { $('finale').hidden = true; S.paused = false; setMission(2); };
+function showHelp() { clearInput(); S.paused = true; $('help').hidden = false; $('helpOk').focus({ preventScroll:true }); }
 
 function startGame(tour) {
+  if (audioOn.checked) unlockAudio();
   $('intro').hidden = true; $('hud').hidden = false; if (isTouch) $('touch').hidden = false;
   S.mode = 'drive';
   if (blocked(S.car.x, S.car.z)) resetCar();
   const c = S.car; camera.position.set(c.x - Math.sin(c.h) * 60, 40, c.z - Math.cos(c.h) * 60); // swoop in from above
   setMission(0);
   setTime(0);
-  if (tour) startTour(); else toast('W A S D / 方向鍵開車，滑鼠拖曳轉視角 🚕');
+  if (tour) startTour(); else toast(isTouch ? '左手轉向，右手按 ↑ 前進，按住 ⚡ 加速' : 'WASD 或方向鍵開車　按住 Shift 加速', 3200);
 }
 function toast(t, ms = 3500) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(el._t); el._t = setTimeout(() => el.hidden = true, ms); }
 function banner(a, b, ms = 3200) { const el = $('banner'); $('b1').textContent = a; $('b2').textContent = b || ''; el.hidden = false; el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; clearTimeout(el._t); el._t = setTimeout(() => el.hidden = true, ms); }
@@ -1017,6 +1189,7 @@ function setMission(i) {
   updateCheckpoint();
 }
 function currentTarget() {
+  if (S.sprint) return null;
   if (S.race) { const st = RACE.stops[S.race.stop]; return st ? { x: st.at[0], z: st.at[1], label: `${st.icon} ${st.to}` } : null; }
   if (S.mission === 0) return { x: S.terminal[0], z: S.terminal[1], label: '松山機場航廈' };
   if (S.mission === 1 && S.cpIndex < CHECKPOINTS.length) { const cp = CHECKPOINTS[S.cpIndex]; const p = S.zoneCentres[cp.key]; return { x: p[0], z: p[1], label: cp.label }; }
@@ -1044,13 +1217,14 @@ function checkMission() {
   }
 }
 function openCard(cp) {
+  chime(523,659,784); clearInput();
   S.paused = true;
   $('cardKicker').textContent = `檢查點 ${S.cpIndex} / ${CHECKPOINTS.length}`;
   $('cardBig').textContent = cp.big; $('cardTitle').textContent = cp.title; $('cardText').innerHTML = cp.body;
   const wrap = $('cardPhotoWrap'), card = $('card').querySelector('.card');
   if (cp.photo) { $('cardPhoto').src = PHOTO[cp.photo]; $('cardPhoto').alt = '臺北市長蔣萬安'; $('cardCredit').innerHTML = PHOTO_CREDIT[cp.photo] || ''; wrap.classList.remove('none'); card.classList.remove('nophoto'); }
   else { wrap.classList.add('none'); card.classList.add('nophoto'); }
-  $('card').hidden = false;
+  $('card').hidden = false; $('cardOk').focus({ preventScroll:true });
 }
 function closeCard() {
   $('card').hidden = true; S.paused = false;
@@ -1064,7 +1238,7 @@ function finale() {
   banner('任務完成！', 'AI黃金世紀，從臺北開始', 3000);
   setTimeout(() => {
     $('fTitle').textContent = FINALE.title; $('fSub').textContent = FINALE.sub; $('fBody').textContent = FINALE.body; $('fNote').textContent = FINALE.note;
-    $('finale').hidden = false;
+    if (!S.race && S.mode !== 'intro') { S.paused = true; $('finale').hidden = false; }
   }, 2600);
   setMission(2);
 }
@@ -1078,8 +1252,7 @@ function setYear(y) {
 function cycleTime() { setTime((S.timeMode + 1) % 3); }
 function setTime(m) {
   S.timeMode = m; S.todTarget = m === 1 ? 1 : 0;
-  const names = ['🌙 <b>夜晚</b>', '☀️ <b>白天</b>', '🌅 <b>黃昏</b>'];
-  $('tbTime').innerHTML = names[m];
+  toolIcon('tbTime', ['moon','sun','dusk'][m], ['夜晚','白天','黃昏'][m]);
 }
 function toggleMode() {
   if (raceLock()) return;
@@ -1087,14 +1260,14 @@ function toggleMode() {
   if (S.mode === 'drive') {
     S.mode = 'drone'; S.drone.pos.set(S.car.x - Math.sin(S.car.h) * 45, 180, S.car.z - Math.cos(S.car.h) * 45); S.drone.yaw = S.car.h + Math.PI; S.drone.pitch = -0.7;
     S.blend = 0; S.blendFrom = camera.position.clone(); S.blendQ = camera.quaternion.clone();
-    $('tbMode').innerHTML = '🚕 <b>開車</b>'; toast('空拍模式：WASD 移動、E/Q 升降、拖曳轉視角');
+    toolIcon('tbMode', 'car', '開車'); toast('空拍模式：WASD 移動、E/Q 升降、拖曳轉視角');
   } else {
-    S.mode = 'drive'; $('tbMode').innerHTML = '🚁 <b>空拍</b>'; S.look = null;
+    S.mode = 'drive'; toolIcon('tbMode', 'drone', '空拍'); S.look = null;
     if (blocked(S.car.x, S.car.z)) resetCar();
   }
 }
 function resetCar() {
-  if (S.race && S.race.phase === 'run') return;   // no teleports mid-race
+  if (S.race || S.sprint) return;   // no teleports mid-race
   // put the car on the nearest major-road point that is not inside a building
   let best = null, bd = Infinity;
   for (const r of trafficRoads) for (const p of r.pts) { const d = Math.hypot(p[0] - S.car.x, p[1] - S.car.z); if (d < bd && !blocked(p[0], p[1])) { bd = d; best = p; } }
@@ -1125,11 +1298,14 @@ function updateCutscene(dt) {
 // ---------------- tour ----------------
 function startTour() {
   if (!S.D || raceLock()) return;
+  if (S.mode === 'tour') { endTour(); return; }
   if (S.mode !== 'tour') { S.prevMode = S.mode; S.prevYear = S.yearTarget; }
   S.mode = 'tour'; S.tour = { t: 0 };
-  S.yearTarget = 0; $('caption').hidden = false; toast('導覽中：按任一工具列按鈕可離開', 2500);
+  toolIcon('tbTour','close','結束導覽');
+  S.yearTarget = 0; $('caption').hidden = false; toast('再按一次「導覽」即可離開', 2500);
 }
 function endTour() {
+  toolIcon('tbTour','tour','導覽');
   S.mode = S.prevMode && S.prevMode !== 'tour' && S.prevMode !== 'cutscene' && S.prevMode !== 'intro' ? S.prevMode : 'drive';
   if (S.mission === 0 && S.prevYear !== undefined) S.yearTarget = S.prevYear;
   $('caption').hidden = true;
@@ -1205,12 +1381,14 @@ function streakSpawn(s, anywhere) {
   return s;
 }
 function boostUp(n) {
+  chime(320 + n * 100, 475 + n * 100);
   const B = S.bst; B.lv = n; B.t = 0; B.kick = 1;
   B.shake = Math.max(B.shake, [0, 0.25, 0.55, 1][n]);
-  if (n === 3) {
+  if (n === 3 && !calm.checked) {
     B.flash = 1; fx.ringT = 0.7; fx.ring.visible = true;
     fx.ring.rotation.set(0, S.car.h, 0);
   }
+  if (S.sprint || calm.checked) return;
   const el = $('boostPop');
   el.className = 'lv' + n; el.querySelector('b').textContent = BOOST.word[n]; el.querySelector('small').textContent = BOOST.tag[n];
   el.hidden = false; el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
@@ -1226,12 +1404,12 @@ function updateBoostFx(dt) {
   B.shake *= Math.pow(0.03, dt); B.flash *= Math.pow(0.0015, dt); B.kick *= Math.pow(0.012, dt);
   const sp = Math.abs(c.v);
   // the lens opens with the stage (and a little with plain speed)
-  const want = driving ? Math.min(B.fx * 14 + Math.min(1, sp / BOOST.max[3]) * 4, 92 - baseFov) : 0;   // portrait phones start wide: cap at 92°
+  const want = driving && !calm.checked ? Math.min(B.fx * 14 + Math.min(1, sp / BOOST.max[3]) * 4, 92 - baseFov) : 0;   // portrait phones start wide: cap at 92°
   fovKick += (want - fovKick) * Math.min(1, dt * 4);
   const fov = baseFov + fovKick;
   if (Math.abs(camera.fov - fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); }
   // taxi body: nose lifts on each stage, a buzz at full speed
-  taxi.rotation.x = driving ? -B.kick * 0.065 - (B.lv === 3 ? Math.random() * 0.006 : 0) : 0;
+  taxi.rotation.x = driving && !calm.checked ? -B.kick * 0.065 - (B.lv === 3 ? Math.random() * 0.006 : 0) : 0;
   // wind streaks, faster and longer with the stage
   const sv = B.fx > 0.02 && driving;
   fx.streaks.visible = sv;
@@ -1261,7 +1439,7 @@ function updateBoostFx(dt) {
     fx.ring.scale.setScalar(1.6 + k * 15); fx.ring.material.opacity = (1 - k) * 0.85;
     if (fx.ringT <= 0) fx.ring.visible = false;
   }
-  drawSpeedLines(B);
+  if (!calm.checked) drawSpeedLines(B); else { fx.cv.hidden = true; fx.on = false; }
   // HUD: three-bar meter, ⚡ button glow, speedometer colour
   const prog = B.lv > 0 && B.lv < 3 ? Math.min(1, B.t / BOOST.hold[B.lv]) * Math.min(1, c.v / (BOOST.max[B.lv] * 0.9)) : 0;
   const key = `${driving ? B.lv : -1}|${Math.round(prog * 20)}`;
@@ -1319,12 +1497,13 @@ function raceLock() {
   toast('比賽中不能用這個功能，先把餐送完吧 🛵', 1800); return true;
 }
 function startRace() {
-  if (!S.ready) return;
+  if (!S.ready || S.sprint) return;
   track('race_start');
   ['card', 'help', 'finale', 'raceEnd', 'legUp'].forEach(id => $(id).hidden = true); S.paused = false; S.keys = {};
   if (S.mode === 'tour') endTour();
+  if (audioOn.checked) unlockAudio();
   $('intro').hidden = true; $('hud').hidden = false; if (isTouch) $('touch').hidden = false;
-  S.mode = 'drive'; $('tbMode').innerHTML = '🚁 <b>空拍</b>'; $('caption').hidden = true;
+  S.mode = 'drive'; toolIcon('tbMode', 'drone', '空拍'); $('caption').hidden = true;
   // the race runs in 2033: jump there
   S.yearTarget = S.year = 1; future.visible = true; S._futInit = false;
   const [x, z] = RACE.start, f = RACE.stops[0].at, c = S.car;
@@ -1336,7 +1515,7 @@ function startRace() {
   board.boards(RACE.id, NST).then(b => { r.boards = b; seenBoards = b; });
   $('mTimer').hidden = false; $('mTime').textContent = fmtTime(0); $('mLeg').textContent = ''; $('mTimer').classList.remove('done');
   $('mPeek').hidden = true;
-  $('tbRace').innerHTML = '✕ <b>退出比賽</b>';
+  toolIcon('tbRace', 'close', '退出比賽');
   document.body.classList.add('racing');
   showRaceStop();
 }
@@ -1373,6 +1552,7 @@ function updateRace(dt) {
   else if (ms > 15 * 60 * 1000) { leaveRace(true); toast('超過 15 分鐘，外送賽結束', 2600); }
 }
 function delivered(ms) {
+  chime(523,659,784);
   const r = S.race, c = S.car;
   r.splits.push(ms); r.trace.push([ms, Math.round(c.x), Math.round(c.z)]);
   $('mPeek').hidden = true; r.peekT = 0;
@@ -1427,7 +1607,7 @@ function leaveRace(force) {
   if (!force && r.phase === 'run' && r.pend.length) { $('legUp').hidden = true; S.paused = false; endRun(false); return; }
   S.race = null; S.paused = false; document.body.classList.remove('racing');
   ['raceEnd', 'legUp'].forEach(id => $(id).hidden = true);
-  $('mTimer').hidden = true; $('mPeek').hidden = true; $('tbRace').innerHTML = '🏁 <b>外送賽</b>';
+  $('mTimer').hidden = true; $('mPeek').hidden = true; toolIcon('tbRace', 'flag', '外送賽');
   S.cpIndex = Math.min(S.cpIndex, CHECKPOINTS.length - 1);
   setMission(r.prevMission === 0 ? 1 : r.prevMission);   // the race left us in 2033, so the airport mission is done
 }
@@ -1450,6 +1630,7 @@ function driven(r) {
 }
 function regLegs(r) { return (r.full ? [0] : []).concat(r.pend); }
 function openRaceEnd() {
+  S.paused = true; clearInput();
   const r = S.race, done = r.splits.length;
   if (r.full) {
     const pb = board.personalBest(RACE.id), isPb = !pb || r.ms < pb;
@@ -1607,19 +1788,13 @@ $('shCopy').onclick = () => {
 // the boards for people who haven't played yet: on the loading screen, in the countdown and behind 🏆
 let seenBoards = null;
 const BV = { tab: 0, resume: false };
-function loadBoards() { return board.boards(RACE.id, NST).then(b => { seenBoards = b; drawIntroBoard(); if (!$('boardView').hidden) drawBoardView(); return b; }); }
-function drawIntroBoard() {
-  const b = seenBoards; if (!b) return;
-  $('ibTitle').textContent = `🏆 外送王・${b.shared ? '全台' : '這台裝置'}總榜`;
-  $('ibList').innerHTML = boardRows(b.total, null, 5);
-  $('introBoard').hidden = false;
-}
+function loadBoards() { return board.boards(RACE.id, NST).then(b => { seenBoards = b; if (!$('boardView').hidden) drawBoardView(); return b; }); }
 function openBoardView() {
   if (!$('boardView').hidden) return;
   track('leaderboard_open', { racing: !!(S.race && S.race.phase === 'run') });
   BV.resume = !S.paused; S.paused = true; S.keys = {};   // the race clock stops while the boards are open
   if (S.race && S.race.phase === 'run') BV.tab = S.race.stop < NST ? S.race.stop + 1 : 0;
-  $('bvRace').hidden = !!(S.race && S.race.phase !== 'done');
+  $('bvRace').hidden = !S.ready || !!(S.race && S.race.phase !== 'done');
   $('bvOk').textContent = S.race && S.race.phase === 'run' ? '▶ 繼續比賽' : '知道了';
   $('boardView').hidden = false; drawBoardView(); loadBoards();
 }
@@ -1638,6 +1813,96 @@ $('bvOk').onclick = () => closeBoardView();
 $('bvRace').onclick = () => { closeBoardView(); startRace(); };
 $('boardView').addEventListener('click', (e) => { if (e.target === $('boardView')) closeBoardView(); });
 
+// ---------------- runway arcade challenge ----------------
+const hoops = [];
+const sprintRecord = () => Number(readSetting('runway-v1', 0)) || 0;
+if (sprintRecord()) $('sprintBest').textContent = `本機最佳 ${sprintRecord()} 分 · 挑戰 12 連擊`;
+$('btnSprint').onclick = startSprint;
+$('retry').onclick = () => { $('sprintResult').close(); startSprint(); };
+function runwayPoint(at, offset) {
+  return [R.a[0] + R.u[0]*at + R.n[0]*offset, R.a[1] + R.u[1]*at + R.n[1]*offset];
+}
+function buildHoops() {
+  const rim = new THREE.TorusGeometry(radius, .32, 8, 64, Math.PI);
+  const stripe = new THREE.TorusGeometry(radius + .76, .08, 5, 64, Math.PI);
+  const track = new THREE.PlaneGeometry(radius*2,.9).rotateX(-Math.PI/2);
+  const geometry = mergeGeometries([rim, stripe, track]);
+  for (const { at, offset } of gates) {
+    const [x,z] = runwayPoint(at, offset);
+    const hoop = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ toneMapped:false }));
+    hoop.position.set(x,.24,z);
+    hoop.rotation.y = Math.atan2(...R.u);
+    scene.add(hoop); hoops.push(hoop);
+  }
+}
+function showGate() {
+  const r = S.sprint;
+  hoops.forEach((hoop,i) => {
+    hoop.visible = i >= r.next && i <= r.next + 3;
+    hoop.material.color.setHex(i === r.next ? 0xffcd20 : 0x47ebff);
+  });
+  if (gates[r.next]) $('laneTarget').style.left = (50 + gates[r.next].offset / 62 * 100) + '%';
+  $('mTitle').textContent = `跑道穿環　${r.next} / ${gates.length}`;
+  $('mTime').textContent = `${r.score} 分`;
+  $('mLeg').textContent = `${r.combo} 連擊`;
+}
+function startSprint() {
+  if (!S.ready || S.race) return;
+  if (audioOn.checked) unlockAudio();
+  if (!hoops.length) buildHoops();
+  planes.forEach(p => p.visible = false);
+  clearInput();
+  S.sprint = newSprint();
+  S.mode = 'drive'; S.paused = false; S.look = null;
+  Object.assign(S.bst, { lv:0, t:0, fx:0, shake:0, flash:0, kick:0 });
+  const [x,z] = runwayPoint(S.sprint.distance,0);
+  Object.assign(S.car,{ x,z,h:Math.atan2(...R.u),v:0,steer:0 });
+  camera.position.set(x - R.u[0]*11, 4.4, z - R.u[1]*11);
+  setTime(1); S.tod = 1;
+  $('laneCar').style.left = '50%';
+  document.body.classList.add('sprinting');
+  $('intro').hidden = $('toast').hidden = true;
+  $('hud').hidden = $('mTimer').hidden = false;
+  $('touch').hidden = !isTouch;
+  $('mHint').textContent = isTouch ? '搖桿左右移動，按 ⚡ 加速加分' : 'A / D 左右移動，按 Shift 加速加分';
+  $('laneDistance').textContent = '195 m';
+  $('mProg').replaceChildren(...gates.map(() => document.createElement('i')));
+  showGate();
+}
+function updateSprint(dt) {
+  const r = S.sprint, c = S.car;
+  if (r.countdown > 0) {
+    r.countdown = Math.max(0, r.countdown - dt);
+    const n = Math.ceil(r.countdown);
+    if (n !== r.shown) {
+      r.shown = n;
+      banner(n || 'GO!', n ? '自動前進，瞄準黃環中心' : '', 950);
+      chime(n ? 440 : 880);
+    }
+    return;
+  }
+  const crossing = advance(r, dt, c.v, c.steer, S.bst.lv);
+  [c.x,c.z] = runwayPoint(r.distance,r.offset);
+  $('laneCar').style.left = (50 + r.offset / 62 * 100) + '%';
+  $('laneDistance').textContent = Math.max(0, gates[r.next]?.at - r.distance || 0).toFixed(0) + ' m';
+  if (!crossing) return;
+  const { hit, perfect, points } = crossing;
+  $('mProg').children[r.next-1].className = hit ? (perfect ? 'on rec' : 'on') : 'miss';
+  showGate();
+  toast(hit ? `${perfect ? '完美' : '通過'} +${points}　×${r.combo}` : '錯過了！連擊歸零', 700);
+  chime(hit ? 510 + r.combo*28 : 155, hit ? perfect ? 1100 : 740 : 115);
+  if (r.next !== gates.length) return;
+  const prev = sprintRecord();
+  if (r.score > prev) saveSetting('runway-v1', r.score);
+  S.paused = true;
+  clearInput();
+  $('sprintRank').textContent = r.score > prev ? '刷新個人紀錄！' : '完賽';
+  $('sprintScore').textContent = `${r.score} 分`;
+  $('sprintSummary').textContent = `通過 ${r.hits} / ${gates.length}　完美 ${r.perfect} 次　最長 ${r.longest} 連擊。本機最佳 ${Math.max(prev,r.score)} 分。`;
+  $('sprintResult').showModal();
+}
+$('sprintResult').oncancel = e => e.preventDefault();
+
 // ---------------- per-frame updates ----------------
 function updateCar(dt) {
   const k = S.keys, c = S.car;
@@ -1647,52 +1912,61 @@ function updateCar(dt) {
   thr = THREE.MathUtils.clamp(thr, -1, 1); st = THREE.MathUtils.clamp(st, -1, 1);
   if (S.boost && thr <= 0 && !S.down) thr = 1;
   if (S.race && S.race.phase !== 'run') { thr = st = 0; c.v = 0; }   // countdown / finished: wait at the line
+  if (S.sprint) {
+    thr = S.sprint.countdown > 0 ? 0 : 1;
+    if (!thr) st = 0;
+  }
   // boost: holding Shift / ⚡ with the throttle on climbs the stages; letting go or braking drops back
-  const B = S.bst, want = (k.ShiftLeft || k.ShiftRight || S.boost) && thr > 0 && !k.Space;
+  const B = S.bst, want = (k.ShiftLeft || k.ShiftRight || S.boost) && thr > 0 && (!k.Space || S.sprint);
   if (want && c.v > 4) {
     if (B.lv === 0) boostUp(1);
     else if (B.lv < 3) { B.t += dt; if (B.t >= BOOST.hold[B.lv] && c.v >= BOOST.max[B.lv] * 0.9) boostUp(B.lv + 1); }
   } else if (B.lv) { B.lv = 0; B.t = 0; }
   const max = BOOST.max[B.lv];
   if (thr > 0) { if (c.v < max) c.v = Math.min(max, c.v + thr * BOOST.acc[B.lv] * dt); } else if (thr < 0) c.v += thr * (c.v > 0 ? 78 : 27) * dt;
-  if (k.Space) c.v *= Math.pow(0.08, dt);
+  if (k.Space && !S.sprint) c.v *= Math.pow(0.08, dt);
   c.v *= Math.pow(thr === 0 ? 0.55 : 0.985, dt);
   if (c.v > max) c.v = Math.max(max, c.v - (c.v - max) * Math.min(1, dt * 1.6) - 6 * dt);   // ease down after a boost instead of snapping
   c.v = Math.max(c.v, -36);
   c.steer += (st - c.steer) * Math.min(1, dt * 8);
-  c.h += c.steer * dt * 2.6 * THREE.MathUtils.clamp(c.v / 12, -1, 1);
-  // move in steps of at most 2.5 m so fast taxis can't skip through a building corner between frames
-  const steps = Math.max(1, Math.ceil(Math.abs(c.v) * dt / 2.5)), sdt = dt / steps;
-  for (let i = 0; i < steps; i++) {
-    const nx = c.x + Math.sin(c.h) * c.v * sdt, nz = c.z + Math.cos(c.h) * c.v * sdt;
-    const stuck = blocked(c.x, c.z);   // never trap the car if it is already inside a footprint
-    if (!stuck && blocked(nx, nz)) {
-      if (Math.abs(c.v) > 36) { toast('碰！小心駕駛 🚧', 1200); S.bst.shake = Math.max(S.bst.shake, Math.min(1, Math.abs(c.v) / 120)); }
-      B.lv = 0; B.t = 0;
-      c.v *= -0.25;
-      if (!blocked(nx, c.z)) c.x = nx; else if (!blocked(c.x, nz)) c.z = nz;
-      break;
+  if (S.sprint) updateSprint(dt);
+  else {
+    c.h += c.steer * dt * 2.6 * THREE.MathUtils.clamp(c.v / 12, -1, 1);
+    // move in steps of at most 2.5 m so fast taxis can't skip through a building corner between frames
+    const steps = Math.max(1, Math.ceil(Math.abs(c.v) * dt / 2.5)), sdt = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      const nx = c.x + Math.sin(c.h) * c.v * sdt, nz = c.z + Math.cos(c.h) * c.v * sdt;
+      const stuck = blocked(c.x, c.z);   // never trap the car if it is already inside a footprint
+      if (!stuck && blocked(nx, nz)) {
+        if (Math.abs(c.v) > 36) { toast('碰！小心駕駛 🚧', 1200); S.bst.shake = Math.max(S.bst.shake, Math.min(1, Math.abs(c.v) / 120)); }
+        B.lv = 0; B.t = 0;
+        c.v *= -0.25;
+        if (!blocked(nx, c.z)) c.x = nx; else if (!blocked(c.x, nz)) c.z = nz;
+        break;
+      }
+      c.x = nx; c.z = nz;
     }
-    c.x = nx; c.z = nz;
   }
-  taxi.position.set(c.x, 0.2, c.z); taxi.rotation.y = c.h;
+  taxi.position.set(c.x, 0.2, c.z); taxi.rotation.y = c.h + (S.sprint ? c.steer * .18 : 0);
   taxi.rotation.z = -c.steer * Math.min(1, Math.abs(c.v) / 90) * 0.05;
   for (const w of taxi.userData.wheels) w.rotation.x += c.v / SPEED_SCALE * dt / 0.36;
-  $('spd').textContent = kmh(c.v);
+  taxi.userData.tailMat.emissiveIntensity = k.Space || thr < 0 ? 4 : 0.65 + S.tod;
+  const speed = String(kmh(c.v));
+  if ($('spd').textContent !== speed) $('spd').textContent = speed;
   // chase camera
   if (S.cam.userYawT > 0) S.cam.userYawT -= dt; else S.cam.yaw += (0 - S.cam.yaw) * Math.min(1, dt * 1.5);
   // boosting pulls the camera in low and leads it by the speed, so the taxi stays big on screen instead of running away
-  const pitch = Math.max(0.08, S.cam.pitch - B.fx * 0.09), lead = c.v * 0.1;
+  const pitch = Math.max(0.08, S.cam.pitch - B.fx * 0.045), lead = c.v * 0.085;
   const yaw = c.h + Math.PI + S.cam.yaw, dist = S.cam.dist + Math.abs(c.v) * 0.05 * (1 - B.fx * 0.65);
   tmpV.set(c.x + Math.sin(yaw) * dist * Math.cos(pitch) + Math.sin(c.h) * lead, 2 + dist * Math.sin(pitch), c.z + Math.cos(yaw) * dist * Math.cos(pitch) + Math.cos(c.h) * lead);
   camera.position.sub(S.shakeOff);   // take last frame's shake out before smoothing
   camera.position.lerp(tmpV, 1 - Math.pow(0.0005, dt));
   if (!S.look) S.look = new THREE.Vector3(c.x, 2.2, c.z);
-  S.look.lerp(tmpV2.set(c.x, 2.2, c.z), 1 - Math.pow(0.00002, dt));
+  S.look.lerp(tmpV2.set(c.x, 2.6, c.z), 1 - Math.pow(0.00002, dt));
   camera.lookAt(S.look);
   // shake: a jolt on every stage change or crash, a steady rumble in stages Ⅱ and Ⅲ
   const amp = B.shake * 0.55 + (B.lv >= 2 ? (B.lv - 1) * 0.045 : 0);
-  if (amp > 0.004) {
+  if (!calm.checked && amp > 0.004) {
     S.shakeOff.set((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
     camera.position.add(S.shakeOff); camera.rotateZ((Math.random() - 0.5) * amp * 0.06);
   } else S.shakeOff.set(0, 0, 0);
@@ -1784,7 +2058,7 @@ function updateEnvironment(dt) {
   S.tod += (S.todTarget - S.tod) * Math.min(1, dt * 1.2);
   const n = S.tod; U.uNight.value = n;
   // sun: golden hour (mode 0), day (mode 2), night (mode 1)
-  const elev = S.timeMode === 2 ? 58 : 16, az = 320;
+  const elev = S.timeMode === 2 ? 58 : 11, az = 320;
   const phi = THREE.MathUtils.degToRad(90 - THREE.MathUtils.lerp(elev, -8, n)), th = THREE.MathUtils.degToRad(az);
   sun.setFromSphericalCoords(1, phi, th);
   const su = sky.material.uniforms; su.sunPosition.value.copy(sun); su.turbidity.value = 6; su.rayleigh.value = S.timeMode === 2 ? 1.2 : 2.2; su.mieCoefficient.value = 0.006; su.mieDirectionalG.value = 0.85;
@@ -1796,10 +2070,18 @@ function updateEnvironment(dt) {
   renderer.toneMappingExposure = THREE.MathUtils.lerp(0.95, 0.75, n);
   scene.fog.color.setHSL(THREE.MathUtils.lerp(golden ? 0.08 : 0.58, 0.63, n), THREE.MathUtils.lerp(golden ? 0.45 : 0.3, 0.5, n), THREE.MathUtils.lerp(golden ? 0.78 : 0.84, 0.07, n));
   scene.fog.near = THREE.MathUtils.lerp(2600, 900, n); scene.fog.far = THREE.MathUtils.lerp(16000, 8000, n);
+  // Street-level haze hides the edge of the tile budget. Keep distant landmarks in aerial views.
+  const streetView = S.mode === 'drive' && camera.position.y < 110;
+  if (streetView) { scene.fog.near = 700; scene.fog.far = LOW ? 2100 : 3000; }
+  for (const tile of buildings.group.children) {
+    const { center, radius } = tile.geometry.boundingSphere;
+    tile.visible = !streetView || camera.position.distanceToSquared(center) < (scene.fog.far + radius) ** 2;
+  }
   sky.visible = n < 0.97;
   scene.background = n > 0.5 ? new THREE.Color().setHSL(0.63, 0.55, 0.035) : null;
   stars.material.opacity = THREE.MathUtils.smoothstep(n, 0.5, 1);
-  if (bloom) { bloom.strength = THREE.MathUtils.lerp(0.22, 0.95, n); bloom.threshold = THREE.MathUtils.lerp(0.9, 0.55, n); }
+  if (bloom) { bloom.strength = THREE.MathUtils.lerp(0.095, 0.14, n); bloom.threshold = THREE.MathUtils.lerp(1.1, 0.89, n); }
+  street.lamp.material.emissiveIntensity = .7 + n * 3.5;
   taxi.userData.headMat.emissiveIntensity = 0.3 + n * 3; taxi.userData.signMat.emissiveIntensity = 0.6 + n * 2.5;
   if (future.userData.lampMat) future.userData.lampMat.emissiveIntensity = 0.2 + n * 2.5;
   if (future.userData.crownMat) future.userData.crownMat.emissiveIntensity = 0.6 + n * 2.2;
@@ -1810,7 +2092,7 @@ function updateEnvironment(dt) {
   let fx, fz;
   if (S.mode === 'drive') { fx = S.car.x; fz = S.car.z; }
   else { camera.getWorldDirection(tmpV2); const tt = Math.min(2000, alt / Math.max(0.2, -tmpV2.y)); fx = camera.position.x + tmpV2.x * tt; fz = camera.position.z + tmpV2.z * tt; }
-  const ext = THREE.MathUtils.clamp(alt * 1.6, 420, 2400);
+  const ext = THREE.MathUtils.clamp(alt * 1.6, 185, 2400);
   const sc = dir.shadow.camera;
   if (Math.abs(sc.right - ext) > ext * 0.15) { sc.left = sc.bottom = -ext; sc.right = sc.top = ext; sc.updateProjectionMatrix(); }
   const texel = (2 * sc.right) / dir.shadow.mapSize.x * 4;
@@ -1819,7 +2101,8 @@ function updateEnvironment(dt) {
   // money counter: the AI cluster's projected output follows the year, counting up to 12 兆 as 2033 arrives
   S.moneyTarget = 12e12 * S.year;
   S.money += (S.moneyTarget - S.money) * Math.min(1, dt * 2);
-  $('money').textContent = S.money > 5e10 ? `產值 NT$ ${(S.money / 1e12).toFixed(2)} 兆` : '產值 NT$ —';
+  const money = S.money > 5e10 ? `估算產值 ${(S.money / 1e12).toFixed(2)} 兆` : '';
+  if ($('money').textContent !== money) $('money').textContent = money;
 }
 
 function drawMinimap(D, fut) {
@@ -1853,69 +2136,91 @@ function updateRadar() {
   const W = 260, px = S.mode === 'drive' ? S.car.x : camera.position.x, pz = S.mode === 'drive' ? S.car.z : camera.position.z;
   const heading = S.mode === 'drive' ? S.car.h : S.drone.yaw + Math.PI;
   // radius shown, in metres (the map image has ~0.13 px per metre, so stay above ~1 km to keep it sharp)
-  const range = S.mode === 'drive' ? 1100 + Math.abs(S.car.v) * 15 : THREE.MathUtils.clamp(camera.position.y * 2.2, 1100, 4000);
+  const range = S.mode === 'drive' ? 680 + Math.abs(S.car.v) * 5 : THREE.MathUtils.clamp(camera.position.y * 2.2, 1100, 4000);
   const k = (W / 2) / range / mm.sc;   // radar px per map-image px
   radar.save(); radar.fillStyle = '#1c2532'; radar.fillRect(0, 0, W, W);
   radar.translate(W / 2, W / 2); radar.rotate(heading + Math.PI);
   radar.scale(k, k);
   radar.drawImage(mm.c, -(px - mm.b[0]) * mm.sc, -(pz - mm.b[1]) * mm.sc);
+  if (guides.visible) {
+    radar.strokeStyle = '#ffb000'; radar.lineJoin = 'round'; radar.lineWidth = 5/k;
+    radar.beginPath();
+    for (const [x,z] of approach) radar.lineTo((x-px)*mm.sc,(z-pz)*mm.sc);
+    radar.stroke();
+  }
   radar.restore();
   // target blip
   const t = currentTarget();
   const toScreen = (x, z) => { const dx = x - px, dz = z - pz; const a = heading + Math.PI; const rx = dx * Math.cos(a) - dz * Math.sin(a), rz = dx * Math.sin(a) + dz * Math.cos(a); return [rx * (W / 2) / range, rz * (W / 2) / range]; };
   if (t) {
     let [sx, sz] = toScreen(t.x, t.z); const l = Math.hypot(sx, sz), m = W / 2 - 14; if (l > m) { sx *= m / l; sz *= m / l; }
+    if (!guides.visible) {
+      radar.strokeStyle = '#ffe765'; radar.lineWidth = 4; radar.setLineDash([8, 5]);
+      radar.beginPath(); radar.moveTo(W / 2, W / 2); radar.lineTo(W / 2 + sx, W / 2 + sz); radar.stroke(); radar.setLineDash([]);
+    }
     radar.fillStyle = '#ffcc00'; radar.strokeStyle = '#000'; radar.lineWidth = 3; radar.beginPath(); radar.arc(W / 2 + sx, W / 2 + sz, 10, 0, Math.PI * 2); radar.fill(); radar.stroke();
   }
   // player arrow
   radar.fillStyle = '#ffffff'; radar.strokeStyle = '#000'; radar.lineWidth = 2;
   radar.beginPath(); radar.moveTo(W / 2, W / 2 - 13); radar.lineTo(W / 2 + 9, W / 2 + 10); radar.lineTo(W / 2, W / 2 + 5); radar.lineTo(W / 2 - 9, W / 2 + 10); radar.closePath(); radar.fill(); radar.stroke();
   // north marker rotation
-  const n = document.querySelector('#radar .n'); const a = -(heading + Math.PI); const r = 96;
-  n.style.left = `calc(50% + ${Math.sin(-a) * r * (n.parentElement.clientWidth / 220)}px)`; n.style.top = `calc(50% - ${Math.cos(-a) * r * (n.parentElement.clientWidth / 220)}px - 12px)`;
+  const n = document.querySelector('#radar .n');
+  n.style.left = (50 + Math.sin(heading + Math.PI) * 42) + '%';
+  n.style.top = (50 - Math.cos(heading + Math.PI) * 42) + '%';
+  const cue = $('navCue');
+  cue.hidden = !t || S.mode !== 'drive';
+  if (!cue.hidden) {
+    cue.firstElementChild.style.transform = `rotate(${heading - Math.atan2(t.x - px, t.z - pz) - Math.PI/2}rad)`;
+    cue.lastElementChild.textContent = Math.round(Math.hypot(t.x - px, t.z - pz)) + ' m';
+  }
 }
 
 // ---------------- main loop ----------------
 const clock = new THREE.Clock();
-let lastLabel = 0;
+let lastRadar = -1, resolution = 1;
 function loop() {
   requestAnimationFrame(loop);
-  const dt = Math.min(0.05, clock.getDelta()), t = clock.elapsedTime;
-  U.uTime.value = t;
-  if (S.ready) {
-    if (!S.paused) {
-      if (S.mode === 'drive') updateCar(dt);
-      else if (S.mode === 'drone') updateDrone(dt);
-      else if (S.mode === 'tour') updateTour(dt);
-      else if (S.mode === 'cutscene') updateCutscene(dt);
-      else if (S.mode === 'intro') { const a = t * 0.05; camera.position.set(R.c[0] + Math.cos(a) * 2400, 900, R.c[1] + Math.sin(a) * 2400); camera.lookAt(R.c[0], 0, R.c[1]); }
-      if (S.mode === 'drive' || S.mode === 'drone') checkMission();
-      if (S.race) updateRace(dt);
-    }
-    updateEnvironment(dt);
-    updateStreetTrees();
-    updateTraffic(dt);
-    updatePlanes(t);
-    updateFutureLife(dt, t);
-    if (ferris) ferris.userData.wheel.rotation.z = t * 0.05;
-    updateBoostFx(dt);
-    const cinematic = S.mode === 'tour' || S.mode === 'cutscene';
-    if (S.cpLabel && currentTarget()) S.cpLabel.hidden = cinematic;   // keep the checkpoint out of the cinematic shots
-    checkpointMesh.visible = !!currentTarget() && !cinematic;
-    if (checkpointMesh.visible) { checkpointMesh.rotation.y = t; checkpointMesh.scale.setScalar(1 + Math.sin(t * 4) * 0.05); }
-    taxi.visible = S.mode !== 'drone' && S.mode !== 'tour' && S.mode !== 'cutscene' || S.mode === 'intro';
-    updateLabels();
-    if (S.mode !== 'intro') updateRadar();
+  const elapsed = clock.getDelta(), dt = Math.min(0.05, elapsed), t = clock.elapsedTime;
+  if (!S.ready || S.mode === 'intro' || document.hidden || (S.paused && !dirty)) return;
+  if (!S.paused && quality.value === 'auto') {
+    const next = adapt(Math.min(elapsed, 0.1));
+    if (next !== resolution) { resolution = next; fitRenderer(next); }
   }
-  if (composer) composer.render(); else renderer.render(scene, camera);
+  dirty = false;
+  U.uTime.value = t;
+  if (!S.paused) {
+    if (S.mode === 'drive') updateCar(dt);
+    else if (S.mode === 'drone') updateDrone(dt);
+    else if (S.mode === 'tour') updateTour(dt);
+    else if (S.mode === 'cutscene') updateCutscene(dt);
+    if (!S.sprint && (S.mode === 'drive' || S.mode === 'drone')) checkMission();
+    if (S.race) updateRace(dt);
+  }
+  updateEnvironment(dt);
+  updateStreetTrees();
+  updateTraffic(dt);
+  if (!S.sprint) updatePlanes(t);
+  updateFutureLife(dt, t);
+  if (ferris) ferris.userData.wheel.rotation.z = t * 0.05;
+  updateBoostFx(dt);
+  const cinematic = S.mode === 'tour' || S.mode === 'cutscene';
+  const hasTarget = !!currentTarget();
+  S.cpLabel.hidden = !hasTarget || cinematic;
+  guides.visible = S.mode === 'drive' && S.mission === 0 && !S.race && !S.sprint && S.year < .5;
+  checkpointMesh.visible = hasTarget && !cinematic;
+  if (checkpointMesh.visible) { checkpointMesh.rotation.y = t; checkpointMesh.scale.setScalar(1 + Math.sin(t * 4) * 0.05); }
+  taxi.visible = S.mode === 'drive';
+  if (!S.sprint) { camera.updateMatrixWorld(); updateLabels(); }
+  if (!S.sprint && t - lastRadar > 1 / 24) { updateRadar(); lastRadar = t; }
+  if (composer && quality.value !== 'low' && (quality.value === 'high' || S.tod > 0.25)) composer.render(); else renderer.render(scene, camera);
 }
 addEventListener('resize', () => {
-  fitFov();
+  fitFov(); applyQuality();
+  for (const label of labelsList) label.w = 0;
   renderer.setSize(innerWidth, innerHeight); if (composer) composer.setSize(innerWidth, innerHeight);
 });
 
 loop();
-loadBoards();
 build().catch(err => { console.error(err); $('loadText').textContent = '載入失敗：' + err.message + '（請重新整理）'; });
 window.__S = S; // debug handle
 // scripted camera for screenshots / renders (used by tools/build/render.mjs)

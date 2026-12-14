@@ -14,9 +14,6 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://ai2033.taipei/assets/og-3d.jpg">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚕</text></svg>">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
 { "imports": { "three": "../vendor/three/three.module.min.js", "three/addons/": "../vendor/three/addons/" } }
@@ -28,50 +25,97 @@
 <canvas id="fx" hidden aria-hidden="true"></canvas>
 
 <!-- loading / intro -->
-<section id="intro" class="screen">
-  <div class="intro-grid">
-    <div class="intro-photo"><img id="introPhoto" alt="臺北市長蔣萬安" src="../assets/photos/chiang-portrait-crop.jpg"></div>
-    <div class="intro-text">
-      <p class="kicker" id="introKicker">非官方粉絲作品｜2026.10.08 臺北市政府記者會</p>
-      <h1 class="logo"><span>臺北</span><span class="gold">2033</span></h1>
-      <p class="tag">松機變身 AI 園區・沉浸式 3D 體驗</p>
-      <p class="lead" id="introBody"></p>
-      <blockquote id="introQuote"></blockquote>
-      <div class="load"><div class="bar"><i id="loadBar"></i></div><span id="loadText">載入 3D 臺北中…</span></div>
-      <div class="intro-actions">
-        <button id="btnStart" class="btn primary" disabled>▶ 開始任務</button>
-        <button id="btnRace" class="btn race" disabled>🏁 外送挑戰賽</button>
-        <a class="btn ghost" href="../rank/">🏆 排行榜</a>
-        <button id="btnTour" class="btn" disabled>🎬 看導覽動畫</button>
-        <a class="btn ghost" href="../index.html">← 回介紹網站</a>
-      </div>
-      <div class="intro-board" id="introBoard" hidden>
-        <p class="ib-title" id="ibTitle">🏆 外送王・全台總榜</p>
-        <ol class="race-board" id="ibList"></ol>
-        <a class="race-all" href="../rank/">看完整排行榜（總榜＋5 張任務榜）→</a>
-      </div>
-      <p class="fine">非官方粉絲作品。地圖 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap 貢獻者</a>（ODbL）；照片：<a href="https://commons.wikimedia.org/wiki/File:%E8%94%A3%E8%90%AC%E5%AE%89%E5%B8%82%E9%95%B7_(cropped).jpg" target="_blank" rel="noopener">臺北市政府</a>，姓名標示，Wikimedia Commons（已裁切）；園區配置為依市府新聞稿繪製之示意，非正式設計圖。其他照片與授權見<a href="../index.html#sources">介紹網站</a>。<a href="../privacy/">隱私與資料說明</a>。</p>
+<section id="intro" aria-label="遊戲主選單">
+  <img class="cover" src="../assets/renders/taxi.webp" alt="" fetchpriority="high">
+  <header class="menu-top">
+    <a href="../" class="wordmark"><i></i> TAIPEI DRIVE</a>
+    <div class="utilities">
+      <button id="sound" aria-pressed="false" title="切換音效">
+        <svg viewBox="0 0 24 24"><path d="M11 4 5 9H2v6h3l6 5Z"/><path class="mute" d="m16 9 6 6m0-6-6 6"/><path class="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/></svg><span>音效關</span>
+      </button>
+      <button id="options"><svg viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="6" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>設定</button>
     </div>
-  </div>
+  </header>
+  <main class="menu-main">
+    <div class="game-title">
+      <h1 aria-label="臺北 2033">臺北<svg viewBox="0 0 256 90" aria-hidden="true">
+        <path fill-rule="evenodd" d="M1 24V12L13 1H54L62 9V38L50 50 21 58V71H61V89H0V53L11 42 41 33V19H21V24ZM78 1H118L127 10V78L116 89H76L67 80V12ZM88 19V71H106V19ZM132 1H183L192 10V35L182 44 192 53V78L181 89H131V71H171V53H144V35H171V19H132ZM196 1H247L256 10V35L246 44 256 53V78L245 89H195V71H235V53H208V35H235V19H196Z"/>
+      </svg></h1>
+      <p>開著小黃，穿越松山機場的現在與未來</p>
+    </div>
+    <div class="modes">
+      <button id="btnStart" disabled>
+        <svg viewBox="0 0 24 24"><path d="M4 10 6 5h12l2 5M3 17v3h3v-3m12 0v3h3v-3M1 9l3 2h16l3-2M9 5l1-3h4l1 3M6 14h2m8 0h2"/><rect x="2" y="11" width="20" height="6" rx="2"/></svg>
+        <span>開始任務<small>從敦化北路出發，探索 2033 臺北</small></span>
+      </button>
+      <button id="btnRace" disabled>
+        <svg viewBox="0 0 24 24"><path d="M4 22V3q4-2 8 0t8 0v11q-4 2-8 0t-8 0"/><path fill="currentColor" stroke="none" d="M4 3q2-1 4-.9v5.5q-2-.1-4 .9Zm4 4.6q2 0 4 .9V14q-2-1-4-.9Zm4-4.6q2 1 4 1v5.5q-2 0-4-1Zm4 6.5q2 0 4-1V14q-2 1-4 1Z"/></svg>
+        <span>外送挑戰賽<small>限時送達 5 單，挑戰全台排行榜</small></span>
+      </button>
+      <button id="btnSprint" disabled>
+        <svg viewBox="0 0 24 24"><path d="M3 8a10 10 0 1 1 0 8M1 12h13m-4-4 4 4-4 4"/></svg>
+        <span>跑道穿環 <em>NEW</em><small id="sprintBest">連過 12 道光環，挑戰完美連擊</small></span>
+      </button>
+    </div>
+    <div class="extras">
+      <button id="btnTour" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z" fill="currentColor"/></svg>導覽動畫</button>
+      <button id="menuRank"><svg viewBox="0 0 24 24"><path d="M6 3h12v5q0 7-6 7T6 8ZM6 5H2q0 6 5 6m11-6h4q0 6-5 6m-5 4v5m-5 1h10"/></svg>排行榜</button>
+    </div>
+    <div class="load" role="status"><div class="bar"><i id="loadBar"></i></div><span id="loadText">載入 3D 臺北中…</span></div>
+  </main>
+  <footer>
+    <a href="../">← 回介紹網站</a>
+    <span>非官方園區示意　<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap 貢獻者</a>　<a href="../privacy/">隱私</a></span>
+  </footer>
 </section>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form method="dialog">
+    <h2 id="settingsTitle">遊戲設定</h2>
+    <label>畫質<select id="quality">
+      <option value="auto">自動調整</option><option value="low">流暢</option><option value="high">高畫質</option>
+    </select></label>
+    <label>遊戲音效<input type="checkbox" id="audioOn"></label>
+    <label>減少晃動與閃光<input type="checkbox" id="calm"></label>
+    <div class="intro-actions">
+      <button class="btn primary">完成</button>
+      <button class="btn" type="button" id="recover">回到道路</button>
+      <a class="btn" href="./" id="backMenu">回主選單</a>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="sprintResult" aria-labelledby="sprintScore">
+  <p class="kicker" id="sprintRank"></p>
+  <h2 id="sprintScore"></h2>
+  <p id="sprintSummary"></p>
+  <div class="intro-actions"><button class="btn primary" id="retry">再跑一次</button><a class="btn" href="./">回主選單</a></div>
+</dialog>
 
 <!-- HUD -->
 <div id="hud" hidden>
-  <div id="mission" class="panel"><div class="m-title" id="mTitle"></div><div class="m-hint" id="mHint"></div><div class="m-prog" id="mProg"></div><div class="m-timer" id="mTimer" hidden><span id="mTime">0:00.00</span><small id="mLeg"></small></div><div class="m-peek" id="mPeek" hidden></div></div>
+  <div id="mission" class="panel">
+    <div class="m-title" id="mTitle"></div>
+    <div class="m-hint" id="mHint"></div>
+    <div id="navCue" hidden><span>➤</span><b></b></div>
+    <div class="m-prog" id="mProg"></div>
+    <div class="m-timer" id="mTimer" hidden><span id="mTime">0:00.00</span><small id="mLeg"></small></div>
+    <div class="m-peek" id="mPeek" hidden></div>
+  </div>
+  <div id="lane"><span id="laneDistance"></span><div><i id="laneTarget"></i><i id="laneCar"></i></div></div>
   <div id="stats" class="panel">
     <div class="year"><span id="yearNum">2026</span></div>
     <div class="money" id="money">NT$ 0</div>
-    <div class="srow" id="srow"></div>
   </div>
-  <div id="toolbar">
-    <button class="tb race" id="tbRace" title="2033 外送王（G）">🏁 <b>外送賽</b></button>
-    <button class="tb" id="tbRank" title="排行榜（B）">🏆 <b>排行榜</b></button>
-    <button class="tb" id="tbYear" title="切換 2026 / 2033（Y）">🕰️ <b>2026⇄2033</b></button>
-    <button class="tb" id="tbMode" title="開車 / 空拍（F）">🚁 <b>空拍</b></button>
-    <button class="tb" id="tbTime" title="黃昏 / 夜晚 / 白天（N）">🌙 <b>夜晚</b></button>
-    <button class="tb" id="tbTour" title="導覽動畫（T）">🎬 <b>導覽</b></button>
-    <button class="tb" id="tbHelp" title="操作說明（H）">❓ <b>說明</b></button>
-    <a class="tb" href="../index.html" title="回介紹網站">🏠 <b>首頁</b></a>
+  <div id="toolbar" role="group" aria-label="遊戲工具">
+    <button class="tb race" id="tbRace" title="2033 外送王（G）" data-icon="flag"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><b>外送賽</b></button>
+    <button class="tb" id="tbRank" title="排行榜（B）" data-icon="trophy"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><b>排行榜</b></button>
+    <button class="tb" id="tbYear" title="切換 2026 / 2033（Y）" data-icon="year"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><b>2026⇄2033</b></button>
+    <button class="tb" id="tbMode" title="開車 / 空拍（F）" data-icon="drone"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><b>空拍</b></button>
+    <button class="tb" id="tbTime" title="切換時段（N）" data-icon="moon"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><b>夜晚</b></button>
+    <button class="tb" id="tbTour" title="導覽動畫（T）" data-icon="tour"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><b>導覽</b></button>
+    <button class="tb" id="tbHelp" title="操作說明（H）" data-icon="help"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><b>說明</b></button>
+    <button class="tb" id="tbOptions" title="設定與暫停（Esc）" data-icon="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><b>設定</b></button>
   </div>
   <div id="radar"><canvas id="radarC" width="260" height="260"></canvas><span class="n">N</span></div>
   <a id="osmCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
@@ -81,16 +125,16 @@
   <div id="labels"></div>
   <div id="caption" hidden></div>
   <div id="banner" hidden><div class="b1" id="b1"></div><div class="b2" id="b2"></div></div>
-  <div id="toast" hidden></div>
+  <div id="toast" role="status" hidden></div>
 </div>
 
 <!-- touch controls -->
 <div id="touch" hidden>
   <div id="stick"><div id="knob"></div></div>
   <div id="tbtns">
-    <button id="tUp" class="tbtn">⬆︎</button>
-    <button id="tDown" class="tbtn">⬇︎</button>
-    <button id="tBoost" class="tbtn">⚡</button>
+    <button aria-label="油門或上升" id="tUp" class="tbtn">⬆︎</button>
+    <button aria-label="煞車或下降" id="tDown" class="tbtn">⬇︎</button>
+    <button aria-label="加速" id="tBoost" class="tbtn">⚡</button>
   </div>
 </div>
 
@@ -118,6 +162,7 @@
         <tr><th>空拍</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動；<kbd>E</kbd>/<kbd>Q</kbd> 上升/下降；拖曳滑鼠轉視角</td></tr>
         <tr><th>視角</th><td>拖曳滑鼠旋轉、滾輪縮放</td></tr>
         <tr><th>快捷鍵</th><td><kbd>Y</kbd> 年份 <kbd>F</kbd> 開車/空拍 <kbd>N</kbd> 日夜 <kbd>T</kbd> 導覽 <kbd>R</kbd> 回到道路 <kbd>G</kbd> 外送賽</td></tr>
+        <tr><th>穿環</th><td>自動前進，用左右鍵或搖桿橫移。穿環得 100 分，正中再加 100 分，每多一連擊加 20 分，每段加速加 25 分。</td></tr>
         <tr><th>外送賽</th><td>在 2033 年的園區裡依序送 5 單。每單都有任務榜：進前 10 名時計時暫停，可以馬上登錄，或繼續送、最後連同總榜一起登錄（輸入 3 個英文字母）</td></tr>
         <tr><th>手機</th><td>左下搖桿轉方向（往上推也會前進）；右側 ⬆ 油門、⬇ 煞車／倒車；按住 ⚡ 直接三段加速。空拍時 ⬆⬇ 是升降</td></tr>
       </table>
@@ -130,7 +175,7 @@
 <!-- finale -->
 <section id="finale" class="modal" hidden>
   <div class="card finale">
-    <div class="card-photo"><img src="../assets/photos/chiang-stage.jpg" alt="臺北市長蔣萬安"><p class="ph-credit">照片：<a href="https://commons.wikimedia.org/wiki/File:Chiang_Wan-an_talking_on_the_main_stage_20221217a.jpg" target="_blank" rel="noopener">Solomon203</a>，<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-SA 4.0</a>，Wikimedia Commons（已裁切）</p></div>
+    <div class="card-photo"><img loading="lazy" src="../assets/photos/chiang-stage.jpg" alt="臺北市長蔣萬安"><p class="ph-credit">照片：<a href="https://commons.wikimedia.org/wiki/File:Chiang_Wan-an_talking_on_the_main_stage_20221217a.jpg" target="_blank" rel="noopener">Solomon203</a>，<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-SA 4.0</a>，Wikimedia Commons（已裁切）</p></div>
     <div class="card-body">
       <p class="kicker gold">MISSION PASSED</p>
       <h2 id="fTitle"></h2>

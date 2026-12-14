@@ -87,8 +87,10 @@ export function ribbons(lines, y, widthFn, colorFn) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const normals = new Float32Array(pos.length);
+  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
   g.setAttribute('aRoad', new THREE.Float32BufferAttribute(rd, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   g.setIndex(idx);
   return g;
 }
@@ -130,11 +132,19 @@ export function patchBuildingMaterial(mat, { instanced = false, glass = false } 
           vec2 cell = vec2(vWin.x / ${glass ? '2.4' : '3.4'}, (vWin.y - 0.6) / 3.3);
           vec2 f = fract(cell); vec2 id = floor(cell);
           winMask = step(${glass ? '0.06' : '0.2'}, f.x) * step(f.x, ${glass ? '0.94' : '0.8'}) * step(0.22, f.y) * step(f.y, 0.86) * step(0.0, cell.y);
-          winRnd = whash(id + vec2(vSeed * 91.7, vSeed * 13.3));
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.42 + vec3(0.06, 0.1, 0.16), winMask * ${glass ? '0.75' : '0.7'} * smoothstep(2600.0, 900.0, vDistB));
+          winRnd = whash(id + vec2(floor(vSeed * 255.0 + 0.5), 11.0));
+          float detail = 1.0 - smoothstep(450.0, 1600.0, vDistB);
+          float reflection = smoothstep(0.0, 32.0, vWin.y) * .7 + .3 * f.y;
+          vec3 pane = mix(vec3(.046,.083,.15),vec3(.32,.55,.75),reflection);
+          pane += vec3(.15,.09,.04) * step(.7, winRnd);
+          float sill = step(.12, f.y) * step(f.y,.20);
+          diffuseColor.rgb *= 1.0 - detail * sill * .19;
+          diffuseColor.rgb = mix(diffuseColor.rgb, pane, winMask * detail * .93);
+          diffuseColor.rgb *= mix(.52,1.0,smoothstep(0.0,6.0,vWin.y));
+          winMask *= detail;
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float lit = winMask * step(${glass ? '0.35' : '0.5'}, winRnd) * uNight;
+        float lit = winMask * .78 * step(${glass ? '0.35' : '0.5'}, winRnd) * uNight;
         vec3 wc = mix(vec3(1.0, 0.78, 0.45), vec3(0.7, 0.85, 1.0), step(0.82, winRnd));
         totalEmissiveRadiance += lit * wc * ${glass ? '1.1' : '0.95'};
         totalEmissiveRadiance += (1.0 - vRoof) * uNight * diffuseColor.rgb * 0.05;`);
@@ -169,12 +179,20 @@ export function patchRoadMaterial(mat, runway = false) {
       .replace('#include <common>', '#include <common>\nuniform float uNight; varying vec3 vRoad; varying float vDist;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         float w = vRoad.z; float a = vRoad.y; float s = vRoad.x;
-        float near = smoothstep(${runway ? '1800.0' : '420.0'}, ${runway ? '600.0' : '160.0'}, vDist);
+        float near = 1.0 - smoothstep(${runway ? '600.0' : '160.0'}, ${runway ? '1800.0' : '420.0'}, vDist);
+        // Fine aggregate and broad tyre wear, anchored to the road even while turning.
+        vec2 grit = floor(vec2(a*w,s)*16.0);
+        float grain = fract(52.982 * fract(dot(grit,vec2(.06711,.00584))));
+        float tracks = sin(a*w*1.84);
+        diffuseColor.rgb *= 1.36 + (grain-.5)*.47*(1.0-smoothstep(8.,52.,vDist)) + tracks*tracks*.16;
         float edge = (step(a, 0.6 / w) + step(1.0 - 0.6 / w, a)) * step(9.0, w);
         float lanes = floor(w / 3.4);
         float lane = abs(fract(a * lanes) - 0.5);
         float dash = step(0.5, fract(s / 9.0)) * step(lane, 0.12 / w * lanes) * step(9.0, w) * step(0.12, a) * step(a, 0.88);
         ${runway ? `
+          float guides = 1.0 - smoothstep(.0,.012,abs(abs(a-.5)-.4));
+          float strip = 1.0 - smoothstep(.0,.03,abs(abs(a-.5)-.4));
+          diffuseColor.rgb += vec3(.01,.04,.12) * uNight;
           float centre = step(abs(a - 0.5), 0.012) * step(0.45, fract(s / 60.0));
           float thr = (step(s, 60.0) + step(vRoad.x, 0.0)) * step(0.5, fract(a * 12.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95), clamp(centre + edge, 0.0, 1.0) * near);
@@ -184,7 +202,9 @@ export function patchRoadMaterial(mat, runway = false) {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.75, 0.2), yellow * near);
         `}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += uNight * vec3(0.10, 0.075, 0.04) * smoothstep(0.0, 0.5, 1.0 - abs(a - 0.5) * 2.0) * step(9.0, w);`);
+        ${runway ? `totalEmissiveRadiance += uNight*vec3(.02,.63,1.4)*(guides+strip*.24)*near;` : ''}
+        float pool = .5 + .5*cos(s*.21);
+        totalEmissiveRadiance += uNight * mix(vec3(.018,.033,.066),vec3(.14,.083,.035), pool*pool) * step(9.0,w);`);
   };
   mat.customProgramCacheKey = () => 'road' + (runway ? 'R' : '');
   return mat;
@@ -298,8 +318,15 @@ export function buildBuildings(D, limit = Infinity, tileSize = 900) {
 
 // ---------- generic low-poly props ----------
 export function makeTreeGeometries() {
-  const trunk = new THREE.CylinderGeometry(0.25, 0.35, 2.4, 5); trunk.translate(0, 1.2, 0);
+  const trunk = new THREE.CylinderGeometry(0.17, 0.26, 2.4, 5, 1, true); trunk.translate(0, 1.2, 0);
   const crownA = new THREE.IcosahedronGeometry(1, 0); crownA.scale(1.6, 1.5, 1.6); crownA.translate(0, 3.6, 0);
+  // Subtle leaf colour gradient baked into the shared geometry.
+  const pos = crownA.attributes.position, tint = [];
+  for (let i = 0; i < pos.count; i++) {
+    const v = (pos.getY(i) - 2) / 3;
+    tint.push(.45 + v, .55 + v * .8, .7 + v * .45);
+  }
+  crownA.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
   const crownB = new THREE.ConeGeometry(1.5, 4.2, 6); crownB.translate(0, 4.2, 0);
   return { trunk, crownA, crownB };
 }
@@ -322,28 +349,88 @@ export function makePlane() {
 
 export function makeTaxi() {
   const g = new THREE.Group();
-  const yellow = new THREE.MeshStandardMaterial({ color: 0xffc400, roughness: 0.35, metalness: 0.25 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1b2633, roughness: 0.1, metalness: 0.6 });
-  const black = new THREE.MeshLambertMaterial({ color: 0x2b2e33 });
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xffae00, roughness: 0.24, metalness: 0.38 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x182c4d, roughness: 0.16, metalness: 0.65 });
+  const black = new THREE.MeshLambertMaterial({ color: 0x151c2a });
   const silver = new THREE.MeshStandardMaterial({ color: 0xd9dde2, metalness: 0.8, roughness: 0.25 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.75, 4.5), yellow); body.position.y = 0.75; g.add(body);
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.62, 2.4), glass); cabin.position.set(0, 1.42, -0.15); g.add(cabin);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.08, 2.0), yellow); roof.position.set(0, 1.76, -0.15); g.add(roof);
-  const signMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd34d, emissiveIntensity: 0.6 });
-  const sign = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.28, 0.3), signMat); sign.position.set(0, 1.94, -0.1); g.add(sign);
-  const wheels = [];
-  for (const [x, z] of [[-0.95, 1.45], [0.95, 1.45], [-0.95, -1.45], [0.95, -1.45]]) {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 14), black); w.rotation.z = Math.PI / 2; w.position.set(x, 0.38, z); g.add(w); wheels.push(w);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 12), silver); hub.position.y = -Math.sign(x) * 0.15; w.add(hub);  // outer face (wheel is rotated 90° about z)
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2c0 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xaa0010, emissive: 0xff1015 });
+  const signMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffc029 });
+  // Horizontal octagons define the sill, shoulders, boot, windscreen and roof.
+  // Merge the fixed parts by paint so additional details don't each cost a draw call.
+  const parts = new Map();
+  function part(mat, geo) {
+    if (!parts.has(mat)) parts.set(mat, []);
+    parts.get(mat).push(geo);
   }
-  const hl = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2c0, emissiveIntensity: 0.3 });
-  for (const x of [-0.65, 0.65]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.05), hl); l.position.set(x, 0.85, 2.26); g.add(l); }
-  const tl = new THREE.MeshStandardMaterial({ color: 0x990000, emissive: 0xff2020, emissiveIntensity: 0.4 });
-  for (const x of [-0.7, 0.7]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.16, 0.05), tl); l.position.set(x, 0.85, -2.26); g.add(l); }
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  g.userData = { wheels, headMat: hl, signMat };
+  function box(mat, w, h, d, x, y, z) {
+    part(mat, new THREE.BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed().deleteAttribute('uv'));
+  }
+  function shell(mat, rows) {
+    const p = [];
+    let prev;
+    for (const [y, x, rear, front] of rows) {
+      const row = [[-x+.16,y,rear],[x-.16,y,rear],[x,y,rear+.16],[x,y,front-.16],
+        [x-.16,y,front],[-x+.16,y,front],[-x,y,front-.16],[-x,y,rear+.16]];
+      if (prev) for (let i = 0; i < 8; i++) {
+        const j = (i+1)%8;
+        p.push(...prev[i], ...row[i], ...row[j], ...prev[i], ...row[j], ...prev[j]);
+      }
+      prev = row;
+    }
+    for (let i = 1; i < 7; i++) p.push(...prev[0], ...prev[i+1], ...prev[i]);
+    const geo = new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+    geo.computeVertexNormals();
+    part(mat, geo);
+  }
+  shell(yellow, [[.28,.89,-2.15,2.15],[.56,.99,-2.29,2.3],[.96,.97,-2.26,2.18],[1.09,.9,-2.1,1.5]]);
+  shell(glass, [[1.09,.9,-1.89,1.42],[1.65,.73,-1.07,.58]]);
+  shell(yellow, [[1.65,.745,-1.1,.62],[1.72,.69,-.98,.52]]);
+  box(black,1.6,.2,.12,0,.39,-2.22);
+  box(silver,1.55,.035,.05,0,.54,-2.29);
+  box(black,1.68,.19,.08,0,.865,-2.26);
+  box(tailMat,1.6,.035,.04,0,.91,-2.31);
+  box(signMat,.91,.24,.28,0,1.85,-.08);
+  const wheels = [];
+  for (const side of [-1,1]) {
+    box(headMat,.53,.13,.16,.61*side,.87,2.17);
+    box(tailMat,.48,.075,.06,.59*side,.82,-2.31);
+    box(tailMat,.08,.15,.06,.79*side,.85,-2.31);
+    box(yellow,.24,.13,.23,.99*side,1.21,.85);
+    box(black,.045,.52,.1,.83*side,1.34,-.28);
+    box(black,.04,.08,2.15,.98*side,.52,0);
+    for (const z of [-1.46,1.46]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(.37,.37,.24,20), black);
+      w.rotation.z = Math.PI/2; w.position.set(.925*side,.38,z); g.add(w); wheels.push(w);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(.225,.225,.04,12), silver);
+      hub.position.y = -side*.125; w.add(hub);
+    }
+  }
+  for (const [mat, geos] of parts) g.add(new THREE.Mesh(mergeGeometries(geos),mat));
+  function decal(text, width, height, y, z, bg) {
+    const c = document.createElement('canvas'); c.width=256; c.height=64;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle=bg; ctx.fillRect(0,0,256,64);
+    ctx.fillStyle='#081224'; ctx.font='900 58px sans-serif'; ctx.textAlign='center';
+    ctx.fillText(text,128,53,241);
+    const map = new THREE.CanvasTexture(c); map.colorSpace=THREE.SRGBColorSpace;
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map,toneMapped:false}));
+    plate.rotation.y=Math.PI; plate.position.set(0,y,z); g.add(plate);
+  }
+  decal('TAXI',.91,.24,1.85,-.225,'#ffd44d');
+  decal('TPE-2033',.59,.16,.665,-2.30,'#eeeeed');
+  // Contact shadow also anchors the car when the phone isn't drawing shadow maps.
+  const canvas = document.createElement('canvas'); canvas.width=canvas.height=64;
+  const ctx = canvas.getContext('2d'), fade = ctx.createRadialGradient(32,32,10,32,32,32);
+  fade.addColorStop(0,'#000e'); fade.addColorStop(1,'#0000');
+  ctx.fillStyle=fade; ctx.fillRect(0,0,64,64);
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.8,6.8),
+    new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthWrite:false}));
+  shadow.rotation.x=-Math.PI/2; shadow.position.y=.04; g.add(shadow);
+  g.userData = { wheels, headMat, tailMat, signMat };
   return g;
 }
+
 
 export function makeTaipei101() {
   const g = new THREE.Group();

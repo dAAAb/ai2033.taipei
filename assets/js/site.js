@@ -6,12 +6,18 @@
   // font size (persisted per viewer)
   const sizes = [19, 21, 24, 27];
   let fi = 1;
-  try { const v = +localStorage.getItem('fs'); if (v >= 0 && v < sizes.length) fi = v; } catch (e) { }
+  try { const v = Number(localStorage.getItem('fs') ?? 1); if (Number.isInteger(v) && v >= 0 && v < sizes.length) fi = v; } catch (e) { }
   const applyFs = () => { document.documentElement.style.setProperty('--fs', sizes[fi] + 'px'); try { localStorage.setItem('fs', fi); } catch (e) { } };
   if (fi !== 1) applyFs();
   $$('.fontsize button').forEach(b => b.addEventListener('click', () => {
     const d = +b.dataset.fs; fi = d === 0 ? 1 : Math.max(0, Math.min(sizes.length - 1, fi + d)); applyFs();
   }));
+
+  // Keep the floating entry out of the way while the main play button is on screen.
+  const hero = $('.hero'), play = $('.fab');
+  if (hero && play && 'IntersectionObserver' in window) {
+    new IntersectionObserver(([entry]) => { play.hidden = entry.isIntersecting; }).observe(hero);
+  }
 
   // counters
   const fmt = (v, dec) => dec ? v.toFixed(dec) : String(Math.round(v));

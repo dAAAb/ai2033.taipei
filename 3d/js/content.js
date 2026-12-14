@@ -20,16 +20,9 @@ export const PHOTO_CREDIT = {
 // campaign art hung on roadside T霸 and rooftop signs around the delivery course
 export const SIGN = { src: '../assets/signs/antidrug.jpg', aspect: 494 / 1057 };
 
-export const INTRO = {
-  kicker: '2026.10.08 臺北市政府記者會',
-  title: 'AI黃金世紀，從臺北開始',
-  body: '臺北市長蔣萬安宣布：規劃<b>遷移松山機場</b>，整合機場及周邊 <b>300 公頃</b>，打造全新「臺北AI園區」。開著台北小黃，親眼看松山機場在 2033 年變身吧！',
-  quote: '「我的第一個任期，成功爭取輝達進駐；我的第二個任期，要抓住AI這樣的歷史性機遇，為臺灣開創新的『AI黃金世紀』。」',
-};
-
 export const MISSIONS = [
-  { id: 'm1', title: '任務 1：開往松山機場', hint: '沿著敦化北路一路往北，開到松山機場航廈前的金色光圈。' },
-  { id: 'm2', title: '任務 2：探索 2033 臺北AI園區', hint: '依序通過金色光圈，認識松機變身後的每一塊拼圖。' },
+  { id: 'm1', title: '01　開往松山機場', hint: '沿敦化北路往北，駛入航廈前的金色光圈' },
+  { id: 'm2', title: '02　探索臺北 AI 園區', hint: '依序通過六個光圈，解鎖園區地標' },
   { id: 'free', title: '自由探索', hint: '隨意開車或切換空拍。按「2026 ⇄ 2033」看前後對比。' },
 ];
 

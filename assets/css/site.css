@@ -32,7 +32,7 @@ strong{font-weight:900}
 .top{position:sticky;top:env(safe-area-inset-top,0px);z-index:50;background:rgba(11,23,48,.94);backdrop-filter:blur(8px);color:#fff;border-bottom:1px solid rgba(255,255,255,.08)}
 .top-in{display:flex;align-items:center;gap:18px;height:72px}
 .brand{font-weight:900;font-size:1.05em;text-decoration:none;display:flex;align-items:center;gap:10px;white-space:nowrap}
-.brand .dot{width:14px;height:14px;border-radius:50%;background:var(--gold);box-shadow:0 0 18px var(--gold)}
+.brand .dot{transform:skew(-26deg);width:31px;height:19px;background:repeating-linear-gradient(90deg,var(--gold) 0 7px,transparent 7px 11px)}
 .nav{display:flex;gap:4px;margin-left:auto;overflow-x:auto;scrollbar-width:none}
 .nav::-webkit-scrollbar{display:none}
 .nav a{text-decoration:none;padding:8px 12px;border-radius:10px;font-size:.84em;font-weight:700;white-space:nowrap;color:#dfe6f3}
@@ -43,23 +43,24 @@ strong{font-weight:900}
 .fontsize button:hover{background:rgba(255,255,255,.12)}
 
 /* ---------- hero ---------- */
-.hero{position:relative;color:#fff;background:var(--navy);overflow:hidden;padding:56px 0 40px}
-.hero-bg{position:absolute;inset:0;background:linear-gradient(100deg,rgba(11,23,48,.97) 0%,rgba(11,23,48,.86) 45%,rgba(11,23,48,.45) 100%),url('../photos/taipei-skyline-dusk.jpg') center/cover no-repeat}
-.hero-in{position:relative;display:grid;grid-template-columns:1.25fr .75fr;gap:40px;align-items:center}
-.eyebrow{display:inline-block;margin:0 0 14px;padding:6px 14px;border-radius:99px;background:rgba(255,200,61,.15);border:1px solid rgba(255,200,61,.5);color:var(--gold2);font-weight:700;font-size:.85em;letter-spacing:.06em}
-.hero h1{margin:0;font-size:clamp(46px,7vw,92px);line-height:1.1;font-weight:900;letter-spacing:.01em;text-shadow:0 6px 30px rgba(0,0,0,.4)}
-.hero-lead{font-size:1.12em;margin:22px 0;max-width:34em}
+.hero{position:relative;color:white;background:#07152b;isolation:isolate;overflow:hidden;padding:clamp(52px,7vh,100px) 0 36px}
+.hero-bg,.hero:before{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:74% center;z-index:-2}
+.hero:before{content:"";z-index:-1;background:linear-gradient(90deg,#041229 0%,#041229ed 23%,#041229b0 43%,transparent 70%),linear-gradient(transparent 60%,#07152b 94%)}
+.hero-text{max-width:55%;text-shadow:0 2px 12px #07152b}
+.eyebrow{margin:0 0 20px;font-weight:700;font-size:.8em;letter-spacing:.06em;color:var(--gold2)}
+.hero h1{margin:0;font-size:clamp(46px,6.4vw,84px);line-height:1.17;font-weight:900;letter-spacing:-.01em}
+.hero-lead{font-size:1.04em;line-height:1.65;margin:22px 0 28px;max-width:25em}
 .hero-lead strong{color:var(--gold2)}
-.equations{display:grid;gap:10px;margin:8px 0 26px}
-.eq{display:flex;flex-wrap:wrap;align-items:center;gap:.4em;font-weight:900;font-size:clamp(22px,2.5vw,32px);padding:10px 18px;border-radius:16px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);width:max-content;max-width:100%}
-.eq i{font-style:normal;color:var(--gold);padding:0 .15em}
-.cta{display:flex;flex-wrap:wrap;gap:14px}
-.cta .btn:not(.gold){color:#fff;border-color:rgba(255,255,255,.55)}
-.hero-photo{margin:0;position:relative;border-radius:28px;overflow:hidden;box-shadow:0 40px 80px rgba(0,0,0,.5),0 0 0 3px rgba(255,200,61,.65)}
-.hero-photo img{width:100%;height:auto;aspect-ratio:4/5;object-fit:cover;object-position:50% 18%}
-.hero-photo figcaption{position:absolute;left:0;right:0;bottom:0;padding:50px 22px 16px;font-weight:900;font-size:1.05em;background:linear-gradient(transparent,rgba(0,0,0,.82))}
-.hero-stats{list-style:none;padding:0;margin:40px 0 0;display:grid;grid-template-columns:repeat(4,1fr);gap:14px;position:relative}
-.hero-stats li{padding:18px;border-radius:18px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);text-align:center}
+.cta,.hero-links{display:flex;align-items:center;flex-wrap:wrap;gap:12px;text-shadow:none}
+.cta .btn{padding:.9em 1em;font-size:.94em;border-radius:11px}
+.cta .btn:not(.gold){background:#08162db8;color:white;border:1px solid #ffffff70}
+.cta .btn:not(.gold):hover{border-color:var(--gold)}
+.hero-links{margin-top:22px;gap:10px 24px;font-size:.85em;font-weight:700}
+.hero-links a{text-underline-offset:5px;text-decoration-color:#fff7}
+.hero-links a:hover{color:var(--gold)}
+.hero-stats{list-style:none;padding:0;margin:clamp(50px,10vh,130px) 0 0;display:grid;grid-template-columns:repeat(4,1fr);gap:0;position:relative}
+.hero-stats li{display:grid;gap:10px;text-align:center;border-right:1px solid #ffffff40}
+.hero-stats li:last-child{border:none}
 .hero-stats b{display:block;font-size:clamp(36px,4.6vw,58px);line-height:1.05;font-weight:900;color:var(--gold);font-variant-numeric:tabular-nums}
 .hero-stats span{font-size:.85em;color:#dfe6f3;font-weight:700}
 
@@ -239,8 +240,13 @@ details p{margin:0;padding:0 24px 22px}
 @media (max-width:1000px){
   .nav{display:none}
   .tools{margin-left:auto}
-  .hero-in,.grid2,.zone-panel{grid-template-columns:1fr}
-  .hero-photo{max-width:360px;margin:0 auto;order:-1}
+  .grid2,.zone-panel{grid-template-columns:1fr}
+  .hero{padding-top:min(53vw,425px)}
+  .hero-bg{height:min(65vw,520px);object-position:92% 47%}
+  .hero:before{background:linear-gradient(transparent min(36vw,280px),#07152b min(65vw,520px))}
+  .hero-text{max-width:none}
+  .hero-stats{margin-top:44px;row-gap:26px}
+  .hero-stats li:nth-child(even){border:none}
   .hero-stats,.numgrid,.zones,.cards4,.dl{grid-template-columns:repeat(2,1fr)}
   .gallery{grid-template-columns:1fr}
   .duo{grid-template-columns:1fr auto 1fr}
@@ -256,10 +262,15 @@ details p{margin:0;padding:0 24px 22px}
   .brand{font-size:.95em}
   .tools .btn.sm{display:none}
   .fontsize button{min-width:40px;padding:8px 6px}
-  .hero{padding-top:28px}
-  .hero-photo{max-width:280px}
-  .hero-photo img{aspect-ratio:1/1}
-  .cta .btn{width:100%}
+  .hero{padding-top:65vw}
+  .hero-bg{height:78vw}
+  .hero:before{background:linear-gradient(transparent 46vw,#07152b 78vw)}
+  .hero h1{font-size:12vw}
+  .eyebrow{font-size:.73em;margin-bottom:10px}
+  .hero-lead{font-size:1em;margin:16px 0 20px}
+  .cta .btn{flex:1;padding:.8em .25em}
+  .cta .btn.gold{flex-basis:100%}
+  .hero-links{gap:8px 18px}
   .zone b{font-size:2em}
   .timeline::before{left:104px}
   .timeline li{grid-template-columns:90px 1fr;gap:34px}
